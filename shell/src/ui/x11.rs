@@ -15,6 +15,7 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::shm::{self, ConnectionExt as _};
+use x11rb::protocol::xfixes::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -100,6 +101,7 @@ struct Win<M> {
     hash_path: Vec<u32>,
     canvas: Option<Pixmap>,
     buf: Option<Buf>,
+    bounding_shape: Option<Vec<Rectangle>>,
     input_shape: Option<Vec<(i16, i16, u16, u16)>>,
     pending_input: Option<(super::element::Key, String)>,
     /// Button held: (button, target path).
@@ -278,6 +280,50 @@ fn upload_regions(
     }
 }
 
+/// Fully opaque horizontal runs, merged vertically when consecutive rows agree.
+/// Keep the compositor's exact raster (including inset/text/child shadows), but
+/// exclude translucent margins: X11 cannot blend them without a compositor.
+/// Antialiased boundary pixels also need blending, so they stay outside SHAPE.
+fn alpha_region(canvas: &Pixmap) -> Vec<Rectangle> {
+    let width = canvas.width() as usize;
+    let mut rects: Vec<Rectangle> = Vec::new();
+    let mut previous = Vec::<usize>::new();
+    for (y, row) in canvas.data().chunks_exact(width * 4).enumerate() {
+        let mut current = Vec::new();
+        let mut x = 0;
+        while x < width {
+            if row[x * 4 + 3] != 255 {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < width && row[x * 4 + 3] == 255 {
+                x += 1;
+            }
+            let length = (x - start) as u16;
+            let index = previous
+                .iter()
+                .copied()
+                .find(|&i| rects[i].x == start as i16 && rects[i].width == length);
+            let i = if let Some(i) = index {
+                rects[i].height += 1;
+                i
+            } else {
+                rects.push(Rectangle {
+                    x: start as i16,
+                    y: y as i16,
+                    width: length,
+                    height: 1,
+                });
+                rects.len() - 1
+            };
+            current.push(i);
+        }
+        previous = current;
+    }
+    rects
+}
+
 struct X {
     upload_row: Vec<[u8; 4]>,
     upload_rects: Vec<IRect>,
@@ -289,6 +335,8 @@ struct X {
     atoms: Atoms,
     shm: bool,
     shape: bool,
+    compositor_selection: Atom,
+    composited: bool,
     monitor: Rect,
     max_req: usize,
 }
@@ -360,6 +408,32 @@ impl X {
             .ok()
             .flatten()
             .is_some();
+        // Subscribe before querying the owner: a concurrent start/stop cannot be lost.
+        conn.xfixes_query_version(5, 0)
+            .map_err(e)?
+            .reply()
+            .map_err(e)?;
+        let compositor_selection = conn
+            .intern_atom(false, format!("_NET_WM_CM_S{screen_num}").as_bytes())
+            .map_err(e)?
+            .reply()
+            .map_err(e)?
+            .atom;
+        conn.xfixes_select_selection_input(
+            root,
+            compositor_selection,
+            xfixes::SelectionEventMask::SET_SELECTION_OWNER
+                | xfixes::SelectionEventMask::SELECTION_WINDOW_DESTROY
+                | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE,
+        )
+        .map_err(e)?;
+        let composited = conn
+            .get_selection_owner(compositor_selection)
+            .map_err(e)?
+            .reply()
+            .map_err(e)?
+            .owner
+            != x11rb::NONE;
         let monitor = monitor_geometry(
             &conn,
             root,
@@ -392,9 +466,86 @@ impl X {
             atoms,
             shm,
             shape,
+            compositor_selection,
+            composited,
             monitor,
             max_req,
         })
+    }
+
+    /// Bound only fully opaque pixels of the unchanged compositor raster. INPUT shapes and the separate
+    /// InputOnly outside-click catchers keep their existing policy.
+    fn bound<M>(&self, w: &mut Win<M>) -> R<()> {
+        if !self.shape {
+            return Err("SHAPE extension required".into());
+        }
+        if self.composited {
+            if w.bounding_shape.take().is_some() {
+                self.conn
+                    .shape_mask(shape::SO::SET, shape::SK::BOUNDING, w.id, 0, 0, x11rb::NONE)
+                    .map_err(e)?;
+            }
+        } else if let Some(canvas) = &w.canvas {
+            let rects = alpha_region(canvas);
+            if !w.bounding_shape.as_ref().is_some_and(|old| {
+                old.len() == rects.len()
+                    && old.iter().zip(&rects).all(|(a, b)| {
+                        (a.x, a.y, a.width, a.height) == (b.x, b.y, b.width, b.height)
+                    })
+            }) {
+                let chunk = ((self.max_req - 32) / 8).max(1);
+                if rects.is_empty() {
+                    self.conn
+                        .shape_rectangles(
+                            shape::SO::SET,
+                            shape::SK::BOUNDING,
+                            ClipOrdering::UNSORTED,
+                            w.id,
+                            0,
+                            0,
+                            &[],
+                        )
+                        .map_err(e)?;
+                }
+                for (i, part) in rects.chunks(chunk).enumerate() {
+                    self.conn
+                        .shape_rectangles(
+                            if i == 0 {
+                                shape::SO::SET
+                            } else {
+                                shape::SO::UNION
+                            },
+                            shape::SK::BOUNDING,
+                            ClipOrdering::UNSORTED,
+                            w.id,
+                            0,
+                            0,
+                            part,
+                        )
+                        .map_err(e)?;
+                }
+                w.bounding_shape = Some(rects);
+            }
+        }
+        if let Some(id) = w.backdrop {
+            self.conn
+                .shape_mask(shape::SO::SET, shape::SK::BOUNDING, id, 0, 0, x11rb::NONE)
+                .map_err(e)?;
+            if !self.composited {
+                self.conn
+                    .shape_rectangles(
+                        shape::SO::SET,
+                        shape::SK::BOUNDING,
+                        ClipOrdering::UNSORTED,
+                        id,
+                        0,
+                        0,
+                        &[],
+                    )
+                    .map_err(e)?;
+            }
+        }
+        Ok(())
     }
 
     fn screen(&self) -> Screen {
@@ -644,6 +795,7 @@ impl X {
             hash_path: Vec::new(),
             canvas: None,
             buf: None,
+            bounding_shape: None,
             input_shape: None,
             pending_input: None,
             press: None,
@@ -1274,8 +1426,10 @@ impl<A: App> Engine<A> {
         }
         let node = Layouter::new(&mut self.cx, &vs).layout(&tree, width as f32, height as f32);
         let mut canvas = Pixmap::new(width, height).ok_or("tooltip canvas")?;
-        Painter::new(&mut self.cx, &vs).paint_root(&tree, &node, &mut canvas);
+        Painter::new(&mut self.cx, &vs)
+            .paint_root(&tree, &node, &mut canvas);
         w.canvas = Some(canvas);
+        self.x.bound(&mut w)?;
         self.x.upload(&mut w, None)?;
         self.x.map(&mut w)?;
         self.tooltip_win = Some(w);
@@ -1780,6 +1934,25 @@ impl<A: App> Engine<A> {
 
     fn event(&mut self, ev: Event) {
         match ev {
+            Event::XfixesSelectionNotify(ev) if ev.selection == self.x.compositor_selection => {
+                // Query the current owner, rather than replaying potentially stale queued events.
+                if let Ok(Ok(owner)) = self
+                    .x
+                    .conn
+                    .get_selection_owner(ev.selection)
+                    .map(|c| c.reply())
+                {
+                    let composited = owner.owner != x11rb::NONE;
+                    if composited != self.x.composited {
+                        self.x.composited = composited;
+                        self.hide_tooltip();
+                        for w in &mut self.wins {
+                            w.need_paint = true;
+                            w.full_upload = true;
+                        }
+                    }
+                }
+            }
             Event::Expose(ev) => {
                 if let Some(w) = self.tooltip_win.as_mut().filter(|w| w.id == ev.window) {
                     let _ = self.x.expose(w, &ev);
@@ -2176,11 +2349,13 @@ impl<A: App> Engine<A> {
                 canvas.data_mut()[(row * stride + x) * 4..(row * stride + x + rw) * 4].fill(0);
                 mask.data_mut()[row * stride + x..row * stride + x + rw].fill(255);
             }
-            Painter::new(&mut self.cx, &w.vs).paint_damage(tree, &node, canvas, w.origin, mask, *r);
+            Painter::new(&mut self.cx, &w.vs)
+                .paint_damage(tree, &node, canvas, w.origin, mask, *r);
             for row in y..y + rh {
                 mask.data_mut()[row * stride + x..row * stride + x + rw].fill(0);
             }
         }
+        self.x.bound(w)?;
         w.node = Some(node);
         w.last_hash = Some(hash);
         self.cx.end_frame();
@@ -2455,6 +2630,229 @@ mod upload_tests {
                 rng as u8
             })
             .collect()
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X server; run with --ignored --test-threads=1"]
+    fn compositor_switch_restores_pixels_and_preserves_input() {
+        let mut en = Engine {
+            app: crate::views::ShellApp::new(),
+            x: X::connect().unwrap(),
+            cx: Ctx::default(),
+            kb: Keyboard::new(),
+            wins: vec![],
+            cached: vec![],
+            msgs: vec![],
+            windows_changed: false,
+            quit: false,
+            next_blink: None,
+            timers: vec![],
+            hovered_window: None,
+            tooltip: super::super::tooltip::Hover::default(),
+            tooltip_win: None,
+            tooltip_cached: None,
+        };
+        let observer = X::connect().unwrap();
+        let owner = observer.conn.generate_id().unwrap();
+        observer
+            .conn
+            .create_window(
+                0,
+                owner,
+                observer.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        let switch = |en: &mut Engine<crate::views::ShellApp>, composited: bool| {
+            observer
+                .conn
+                .set_selection_owner(
+                    if composited { owner } else { x11rb::NONE },
+                    en.x.compositor_selection,
+                    x11rb::CURRENT_TIME,
+                )
+                .unwrap();
+            observer.conn.get_input_focus().unwrap().reply().unwrap();
+            loop {
+                let ev = en.x.conn.wait_for_event().unwrap();
+                let selection = matches!(ev, Event::XfixesSelectionNotify(_));
+                if selection {
+                    en.event(ev);
+                    break;
+                }
+                // This test compares an unchanged view. Pointer/focus events
+                // caused by mapping another popup belong to the reuse test.
+            }
+            assert_eq!(en.x.composited, composited);
+        };
+        assert!(!en.x.composited, "start this test without a compositor");
+        for name in [
+            "bar",
+            "calendar",
+            "quicksettings",
+            "app_launcher",
+            "app_launcher_pa",
+            "clipboard",
+            "wallpapers",
+            "powermenu",
+            "display",
+            "keyboard",
+            "notifications_popup",
+            "osd",
+        ] {
+            en.app.on_command(&["close-all".into()]).0.unwrap();
+            if name == "bar" {
+                en.app.on_command(&["bar".into(), "default".into(), "left".into()]).0.unwrap();
+            } else if name == "notifications_popup" {
+                en.app.on_topic(
+                    "notifications",
+                    &serde_json::json!({"popups": [{"id":1,"summary":"test"}]}),
+                );
+            } else if name == "osd" {
+                en.app
+                    .on_topic("osd", &serde_json::json!({"kind":"volume"}));
+            } else {
+                let view = if name == "app_launcher_pa" { "app_launcher" } else { name };
+                en.app.on_command(&["open".into(), view.into()]).0.unwrap();
+                if name == "app_launcher_pa" {
+                    en.app.update(crate::views::Msg::Input("launcher", "pa".into()));
+                }
+            }
+            en.sync_windows().unwrap();
+            switch(&mut en, true);
+            for i in 0..en.wins.len() {
+                en.render(i).unwrap();
+            }
+            let frames: Vec<_> = en
+                .wins
+                .iter()
+                .map(|w| w.canvas.as_ref().unwrap().data().to_vec())
+                .collect();
+            let inputs: Vec<_> = en
+                .wins
+                .iter()
+                .map(|w| {
+                    observer
+                        .conn
+                        .shape_get_rectangles(w.id, shape::SK::INPUT)
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .rectangles
+                })
+                .collect();
+            switch(&mut en, false);
+            for i in 0..en.wins.len() {
+                en.render(i).unwrap();
+                let w = &en.wins[i];
+                let actual = observer
+                    .conn
+                    .shape_get_rectangles(w.id, shape::SK::BOUNDING)
+                    .unwrap()
+                    .reply()
+                    .unwrap();
+                let canvas = w.canvas.as_ref().unwrap();
+                let mut covered = vec![false; (canvas.width() * canvas.height()) as usize];
+                for r in actual.rectangles {
+                    for y in r.y as usize..r.y as usize + r.height as usize {
+                        for x in r.x as usize..r.x as usize + r.width as usize {
+                            covered[y * canvas.width() as usize + x] = true;
+                        }
+                    }
+                }
+                // Toggling compositor must never change even one client pixel:
+                // inset, text and child outer-shadows remain exactly intact.
+                assert!(canvas.data() == frames[i], "{} raster changed", w.spec.name);
+                for (pixel, covered) in canvas.data().as_chunks::<4>().0.iter().zip(covered) {
+                    assert_eq!(
+                        pixel[3] == 255,
+                        covered,
+                        "{} bounding must match fully opaque alpha",
+                        w.spec.name
+                    );
+                }
+                assert!(w.bounding_shape.is_some());
+                if let Some(id) = w.backdrop {
+                    assert!(observer
+                        .conn
+                        .shape_get_rectangles(id, shape::SK::BOUNDING)
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .rectangles
+                        .is_empty());
+                }
+            }
+            switch(&mut en, true);
+            for i in 0..en.wins.len() {
+                en.render(i).unwrap();
+                let w = &en.wins[i];
+                assert_eq!(w.canvas.as_ref().unwrap().data(), frames[i]);
+                assert!(w.bounding_shape.is_none());
+                let actual = observer
+                    .conn
+                    .shape_get_rectangles(w.id, shape::SK::INPUT)
+                    .unwrap()
+                    .reply()
+                    .unwrap()
+                    .rectangles;
+                let tuples = |rs: &[Rectangle]| {
+                    rs.iter()
+                        .map(|r| (r.x, r.y, r.width, r.height))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(tuples(&actual), tuples(&inputs[i]));
+            }
+            switch(&mut en, false);
+        }
+        observer.conn.destroy_window(owner).unwrap();
+        for w in en.wins.drain(..).chain(en.cached.drain(..)) {
+            en.x.destroy(w);
+        }
+    }
+
+    #[test]
+    fn alpha_region_preserves_opaque_panels_and_excludes_translucent_edges() {
+        let mut canvas = Pixmap::new(8, 5).unwrap();
+        // Includes disconnected panels and an interior transparent hole.
+        for (y, spans) in [
+            (0, vec![(2, 6)]),
+            (1, vec![(1, 7)]),
+            (2, vec![(1, 3), (4, 7)]),
+            (3, vec![(1, 7)]),
+        ] {
+            for (a, b) in spans {
+                for x in a..b {
+                    canvas.data_mut()[(y * 8 + x) * 4 + 3] = 255;
+                }
+            }
+        }
+        // Neither an antialiased edge nor a faint/near-opaque shadow belongs
+        // in the uncomposited window's bounding region.
+        for (x, alpha) in [(0, 1), (1, 128), (6, 254)] {
+            canvas.data_mut()[x * 4 + 3] = alpha;
+        }
+        let rects = alpha_region(&canvas);
+        for y in 0..5 {
+            for x in 0..8 {
+                let covered = rects.iter().any(|r| {
+                    x >= r.x as usize
+                        && y >= r.y as usize
+                        && x < r.x as usize + r.width as usize
+                        && y < r.y as usize + r.height as usize
+                });
+                assert_eq!(covered, canvas.data()[(y * 8 + x) * 4 + 3] == 255);
+            }
+        }
+        canvas.data_mut().fill(0);
+        assert!(alpha_region(&canvas).is_empty());
     }
 
     #[test]

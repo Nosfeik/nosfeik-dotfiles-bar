@@ -26,7 +26,7 @@ set $bar_position left
 # gives 16px between windows and 16px to the screen edge, like Hyprland.
 # The bar's reserved width (LEFT_RESERVED/TOP_RESERVED in aylur-shell) counts
 # on this inner 16: don't change it in a profile.
-# The rounding (11px) is done by picom.
+# Window rounding depends on the profile; the bar rounds its own panels.
 gaps inner 16
 gaps outer 0
 default_border pixel 2
@@ -99,7 +99,6 @@ for_window [class="^aylur-shell$"] floating enable, border pixel 0, move positio
 # ---------------------------------------------------------------- autostart
 # The wallpaper (feh) and the shell itself start from the profile: each
 # machine needs its own steps before them (xrdb, xrandr...).
-exec --no-startup-id picom --config ~/.config/picom/picom.conf
 exec_always --no-startup-id ~/.config/i3-local/session-exec aylur-shell bar default $bar_position
 
 # ---------------------------------------------------------------- binds

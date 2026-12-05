@@ -226,6 +226,159 @@ fn retain_modes(modes: &mut Vec<Mode>, current: (u16, u16), preferred: &[(u16, u
     });
 }
 
+
+fn publish() {
+    let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let st = guard.as_ref();
+    let (output, size) = st.map(|s| (s.output.clone(), s.size)).unwrap_or_default();
+    let modes: Vec<_> = st
+        .map(|s| s.modes.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .map(|(index, m)| {
+            json!({
+                "index": index,
+                "res": format!("{} × {}", m.w, m.h),
+                "current": (m.w, m.h) == size,
+                // proportional outline for the row icon (max 24px wide)
+                "w": format!("{}px", (24 * u32::from(m.w) / 1920).clamp(10, 24)),
+                "h": format!("{}px", (24 * u32::from(m.h) / 1920).clamp(6, 16)),
+            })
+        })
+        .collect();
+    drop(guard);
+    let enabled = fixed_file().is_none_or(|f| auto_enabled(&f));
+    crate::bus::publish(
+        "display",
+        &json!({
+            "output": output,
+            "current": format!("{} × {}", size.0, size.1),
+            "modes": modes,
+            "auto": { "available": in_vm() && !output.is_empty(), "enabled": enabled },
+        }),
+    );
+}
+
+pub fn start() {
+    thread::spawn(|| loop {
+        if let Err(e) = run() {
+            eprintln!("aylur-shell: display: {e}");
+        }
+        thread::sleep(Duration::from_secs(5));
+    });
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let (conn, screen) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen].root;
+    conn.randr_query_version(1, 5)?.reply()?;
+    conn.randr_select_input(
+        root,
+        randr::NotifyMask::SCREEN_CHANGE
+            | randr::NotifyMask::OUTPUT_CHANGE
+            | randr::NotifyMask::CRTC_CHANGE,
+    )?;
+    conn.flush()?;
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = read(&conn, root);
+    publish();
+    loop {
+        match conn.wait_for_event()? {
+            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => {
+                let new = read(&conn, root);
+                let resized = {
+                    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    let old = guard.as_ref().map(|s| s.size);
+                    let resized = new.as_ref().map(|s| s.size) != old;
+                    *guard = new;
+                    resized
+                };
+                publish();
+                if resized {
+                    screen_changed_later();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Screen size changes come in bursts (VirtualBox resizes step by step):
+/// reopen the bar once things settle.
+fn screen_changed_later() {
+    let generation = RESIZE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(800));
+        if RESIZE_GEN.load(Ordering::SeqCst) == generation {
+            wallpaper::repaint();
+            let size = STATE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|s| s.size)
+                .unwrap_or_default();
+            crate::bus::publish(
+                "screen",
+                &json!({"width": size.0, "height": size.1, "seq": generation}),
+            );
+        }
+    });
+}
+
+/// Refresh the auto-resize state (it lives outside X) before the menu opens.
+pub fn refresh() {
+    thread::spawn(publish);
+}
+
+pub fn command(args: &[&str]) -> Result<(), String> {
+    match args {
+        ["set", index] => {
+            let i: usize = index.parse().map_err(|_| "display: set expects an index")?;
+            let (output, mode) = {
+                let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                let st = guard.as_ref().ok_or("display: RandR not available")?;
+                (
+                    st.output.clone(),
+                    st.modes.get(i).cloned().ok_or("display: no such mode")?,
+                )
+            };
+            if in_vm() {
+                change_policy(&output, None, Policy::Fixed(Some(&mode.name)))?;
+                publish();
+                Ok(())
+            } else {
+                // Keep the laptop's resolution selection behavior.
+                if let Some(file) = fixed_file() {
+                    set_fixed(&file, Some(&mode.name))?;
+                }
+                util::spawn("xrandr", &["--output", &output, "--mode", &mode.name])
+            }
+        }
+        ["auto-toggle"] if in_vm() => {
+            let (output, current) = {
+                let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                let st = guard.as_ref().ok_or("display: RandR not available")?;
+                let cur = st
+                    .modes
+                    .iter()
+                    .find(|m| (m.w, m.h) == st.size)
+                    .map(|m| m.name.clone());
+                (st.output.clone(), cur)
+            };
+            let file = fixed_file().ok_or("display: HOME not set")?;
+            let policy = if auto_enabled(&file) {
+                Policy::Fixed(None)
+            } else {
+                Policy::Auto
+            };
+            change_policy(&output, current.as_deref(), policy)?;
+            publish();
+            Ok(())
+        }
+        _ => Err("display: expected set INDEX | auto-toggle".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,157 +547,5 @@ mod tests {
                 assert!(modes.iter().any(|m| m.w == 100));
             }
         }
-    }
-}
-
-fn publish() {
-    let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let st = guard.as_ref();
-    let (output, size) = st.map(|s| (s.output.clone(), s.size)).unwrap_or_default();
-    let modes: Vec<_> = st
-        .map(|s| s.modes.as_slice())
-        .unwrap_or_default()
-        .iter()
-        .enumerate()
-        .map(|(index, m)| {
-            json!({
-                "index": index,
-                "res": format!("{} × {}", m.w, m.h),
-                "current": (m.w, m.h) == size,
-                // proportional outline for the row icon (max 24px wide)
-                "w": format!("{}px", (24 * u32::from(m.w) / 1920).clamp(10, 24)),
-                "h": format!("{}px", (24 * u32::from(m.h) / 1920).clamp(6, 16)),
-            })
-        })
-        .collect();
-    drop(guard);
-    let enabled = fixed_file().is_none_or(|f| auto_enabled(&f));
-    crate::bus::publish(
-        "display",
-        &json!({
-            "output": output,
-            "current": format!("{} × {}", size.0, size.1),
-            "modes": modes,
-            "auto": { "available": in_vm() && !output.is_empty(), "enabled": enabled },
-        }),
-    );
-}
-
-pub fn start() {
-    thread::spawn(|| loop {
-        if let Err(e) = run() {
-            eprintln!("aylur-shell: display: {e}");
-        }
-        thread::sleep(Duration::from_secs(5));
-    });
-}
-
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let (conn, screen) = x11rb::connect(None)?;
-    let root = conn.setup().roots[screen].root;
-    conn.randr_query_version(1, 5)?.reply()?;
-    conn.randr_select_input(
-        root,
-        randr::NotifyMask::SCREEN_CHANGE
-            | randr::NotifyMask::OUTPUT_CHANGE
-            | randr::NotifyMask::CRTC_CHANGE,
-    )?;
-    conn.flush()?;
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = read(&conn, root);
-    publish();
-    loop {
-        match conn.wait_for_event()? {
-            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => {
-                let new = read(&conn, root);
-                let resized = {
-                    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-                    let old = guard.as_ref().map(|s| s.size);
-                    let resized = new.as_ref().map(|s| s.size) != old;
-                    *guard = new;
-                    resized
-                };
-                publish();
-                if resized {
-                    screen_changed_later();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Screen size changes come in bursts (VirtualBox resizes step by step):
-/// reopen the bar once things settle.
-fn screen_changed_later() {
-    let generation = RESIZE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(800));
-        if RESIZE_GEN.load(Ordering::SeqCst) == generation {
-            wallpaper::repaint();
-            let size = STATE
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .map(|s| s.size)
-                .unwrap_or_default();
-            crate::bus::publish(
-                "screen",
-                &json!({"width": size.0, "height": size.1, "seq": generation}),
-            );
-        }
-    });
-}
-
-/// Refresh the auto-resize state (it lives outside X) before the menu opens.
-pub fn refresh() {
-    thread::spawn(publish);
-}
-
-pub fn command(args: &[&str]) -> Result<(), String> {
-    match args {
-        ["set", index] => {
-            let i: usize = index.parse().map_err(|_| "display: set expects an index")?;
-            let (output, mode) = {
-                let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-                let st = guard.as_ref().ok_or("display: RandR not available")?;
-                (
-                    st.output.clone(),
-                    st.modes.get(i).cloned().ok_or("display: no such mode")?,
-                )
-            };
-            if in_vm() {
-                change_policy(&output, None, Policy::Fixed(Some(&mode.name)))?;
-                publish();
-                Ok(())
-            } else {
-                // Keep the laptop's resolution selection behavior.
-                if let Some(file) = fixed_file() {
-                    set_fixed(&file, Some(&mode.name))?;
-                }
-                util::spawn("xrandr", &["--output", &output, "--mode", &mode.name])
-            }
-        }
-        ["auto-toggle"] if in_vm() => {
-            let (output, current) = {
-                let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-                let st = guard.as_ref().ok_or("display: RandR not available")?;
-                let cur = st
-                    .modes
-                    .iter()
-                    .find(|m| (m.w, m.h) == st.size)
-                    .map(|m| m.name.clone());
-                (st.output.clone(), cur)
-            };
-            let file = fixed_file().ok_or("display: HOME not set")?;
-            let policy = if auto_enabled(&file) {
-                Policy::Fixed(None)
-            } else {
-                Policy::Auto
-            };
-            change_policy(&output, current.as_deref(), policy)?;
-            publish();
-            Ok(())
-        }
-        _ => Err("display: expected set INDEX | auto-toggle".into()),
     }
 }

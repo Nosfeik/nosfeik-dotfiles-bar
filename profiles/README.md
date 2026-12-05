@@ -4,7 +4,7 @@
 (binds, reglas, autostart, picom, DPI) va en un perfil, que i3 carga con el
 `include ~/.config/i3-local/*.conf` del final de la base.
 
-- `vm/`: Kali en VirtualBox. Los binds de Aylur, picom con xrender y la cadena de inicio de la VM.
+- `vm/`: VirtualBox o VMware, sin picom. Bajo Xorg de ~318 ms a ~3 ms por apertura/cierre de popup; conservo los binds de Aylur y el inicio de la VM.
 - `laptop/`: ROG Zephyrus G16 GA605KP con Arch. Los binds y reglas de mi Hyprland/Ambxst.
 - `common/`: lo que usan los dos: `theme-mono` y los colores de la barra en kitty, zsh, lsd, GTK
   e iconos (ver "Colores en i3" en el README principal).
@@ -16,7 +16,7 @@
 | `i3/config` | `~/.config/i3/config` | igual en las dos (hoy `~/.config/i3` es symlink al `i3/` del repo) |
 | `profiles/<perfil>/i3.conf` | `~/.config/i3-local/profile.conf` (symlink) | **quitar** `~/.config/i3-local/laptop.conf` en la laptop, si no los binds salen duplicados |
 | `profiles/<perfil>/bin/` | `~/.config/i3-local/bin` (symlink) | los configs llaman `~/.config/i3-local/bin/...` |
-| `profiles/<perfil>/picom.conf` | `~/.config/picom/picom.conf` | en la laptop hoy está en `~/.config/picom-laptop/picom.conf` |
+| `profiles/laptop/picom.conf` | `~/.config/picom/picom.conf` | solo laptop; hoy está en `~/.config/picom-laptop/picom.conf` |
 | `profiles/<perfil>/Xresources` | `~/.Xresources` | se tiene que cargar **antes** de i3 (i3 escala los gaps con `Xft.dpi` al arrancar); ly/xinit lo cargan y los perfiles hacen `xrdb -merge` otra vez |
 | `profiles/<perfil>/xsettingsd.conf` | `~/.config/xsettingsd/xsettingsd.conf` | plantilla de `theme-mono` (DPI, cursor, fuentes del perfil) |
 | `profiles/common/bin/theme-mono` | `~/.config/i3-local/theme-mono` | colores de la barra en los dos perfiles; las llamadas directas se envían a la barra si está activa |
@@ -65,7 +65,7 @@ i3 y la barra (incluidos `.desktop` con `Terminal=true`). El instalador además
 crea overrides locales de `kitty.desktop` y `kitty-open.desktop` en VirtualBox,
 conservando argumentos, acciones y MIME del paquete: cubren incluso Exec absolutos.
 Al reinstalar con otro hipervisor o perfil retira solo sus overrides marcados.
-No se cambia picom (ya usa xrender) ni `cursor_trail`: B-41 sigue roto, B-42 con
+En VM quito picom; no cambio `cursor_trail`: B-41 sigue roto, B-42 con
 software se ve limpio. VMware también anuncia SVGA3D; se detecta el hipervisor,
 no el nombre del renderer. Cerrar sesión y volver a entrar después de instalar.
 
