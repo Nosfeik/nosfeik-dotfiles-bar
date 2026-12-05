@@ -39,6 +39,8 @@ const POWER: &str = "\u{f011}";
 /// Ghost on the focused and occupied workspaces, circle on empty ones.
 const WS_GHOST: &str = "\u{f02a0}";
 const WS_EMPTY: &str = "\u{f10c}";
+/// Focused but empty workspace: the same circle with a dot in the middle.
+const WS_EMPTY_ACTIVE: &str = "\u{f192}";
 const KEYBOARD: &str = "\u{f030c}";
 // Phosphor (Font::Icons), the line icons of Ambxst, for the vertical bar.
 const PH_CLIPBOARD: &str = "\u{e196}";
@@ -302,8 +304,10 @@ impl Bar<'_> {
                 let id = json_f64(w, "id") as i64;
                 let occupied = json_f64(w, "windows") > 0.0;
                 let is_active = id == active;
-                let glyph = if is_active || occupied {
+                let glyph = if occupied {
                     WS_GHOST
+                } else if is_active {
+                    WS_EMPTY_ACTIVE
                 } else {
                     WS_EMPTY
                 };
