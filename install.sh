@@ -457,7 +457,7 @@ install_font() { # <zip name> <fc family>
 PHOSPHOR_URL="https://raw.githubusercontent.com/phosphor-icons/web/v2.1.1/src/bold/Phosphor-Bold.ttf"
 PHOSPHOR_SHA256="10a0a1cb4f8156a420f9f84cf34c4e9871e58ed2ddea1f6a8079ad07243a7fb2"
 install_phosphor() {
-    if fc-list : family 2>/dev/null | grep -qx "Phosphor-Bold"; then
+    if fc-list : family 2>/dev/null | tr -d '\\' | grep -qx "Phosphor-Bold"; then
         info "Font 'Phosphor-Bold' already installed"
         return
     fi
