@@ -846,17 +846,23 @@ check_display_manager() {
 install_ly() {
     local zig_env="$SRC_DIR/zig-$ZIG_VERSION" ly_src="$SRC_DIR/ly" ly_stage="$SRC_DIR/ly-stage" f dm
     if [ ! -x "$zig_env/bin/python" ] || ! "$zig_env/bin/python" -m ziglang version 2>/dev/null | grep -qx "$ZIG_VERSION"; then
-        info "Installing Zig $ZIG_VERSION (official build, from PyPI)"
+        # ~90 MB: with --quiet it looked frozen on slow connections, so pip
+        # shows its progress bar, and gives up after retries instead of hanging.
+        info "Installing Zig $ZIG_VERSION (official build from PyPI, ~90 MB)"
         run rm -rf "$zig_env"
         run python3 -m venv "$zig_env"
-        run "$zig_env/bin/pip" install --quiet "ziglang==$ZIG_VERSION"
+        if ! run "$zig_env/bin/pip" install --disable-pip-version-check --progress-bar on \
+                --timeout 30 --retries 5 "ziglang==$ZIG_VERSION"; then
+            warn "Could not download Zig; skipping ly (run install.sh again later, or use --no-ly)"
+            return 0
+        fi
     fi
     if [ ! -d "$ly_src/.git" ]; then
         info "Cloning ly $LY_VERSION"
         run git clone --quiet --depth 1 --branch "$LY_VERSION" https://github.com/fairyglade/ly "$ly_src"
     fi
     run rm -rf "$ly_stage"
-    info "Building ly $LY_VERSION"
+    info "Building ly $LY_VERSION (downloads its dependencies and compiles; it can take a few minutes)"
     if [ "$DRY_RUN" -eq 1 ]; then
         run "$zig_env/bin/python" -m ziglang build installexe -Dinit_system=systemd -Ddest_directory="$ly_stage"
     else
