@@ -33,6 +33,34 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
 
+/// Fixed resolution chosen in the menu (e.g. "1920x1200"). While it exists,
+/// vbox-autofit and the i3 start chain use it instead of the window size;
+/// without it the VM follows the VirtualBox/VMware window (`--preferred`).
+fn fixed_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/i3-local/resolution"))
+}
+
+fn fixed_mode() -> Option<String> {
+    let s = std::fs::read_to_string(fixed_file()?).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_owned())
+}
+
+fn set_fixed(mode: Option<&str>) {
+    let Some(f) = fixed_file() else { return };
+    match mode {
+        Some(m) => {
+            if let Some(d) = f.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(&f, format!("{m}\n"));
+        }
+        None => {
+            let _ = std::fs::remove_file(&f);
+        }
+    }
+}
+
 fn vboxclient_available() -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join("VBoxClient").is_file()))
@@ -129,14 +157,15 @@ fn publish() {
         })
         .collect();
     drop(guard);
-    let available = vboxclient_available();
+    let vbox = vboxclient_available();
+    let enabled = if vbox { !vmsvga_pids().is_empty() } else { fixed_mode().is_none() };
     crate::bus::publish(
         "display",
         &json!({
             "output": output,
             "current": format!("{} × {}", size.0, size.1),
             "modes": modes,
-            "auto": { "available": available, "enabled": available && !vmsvga_pids().is_empty() },
+            "auto": { "available": !output.is_empty(), "enabled": enabled },
         }),
     );
 }
@@ -223,12 +252,31 @@ pub fn command(args: &[&str]) -> Result<(), String> {
                     st.modes.get(i).cloned().ok_or("display: no such mode")?,
                 )
             };
+            set_fixed(Some(&mode.name));
             util::spawn("xrandr", &["--output", &output, "--mode", &mode.name])
         }
-        ["auto-toggle"] => {
-            if !vboxclient_available() {
-                return Err("display: VBoxClient is not installed".into());
+        ["auto-toggle"] if !vboxclient_available() => {
+            // VMware (or VirtualBox without VBoxClient): "auto" means no
+            // fixed resolution, so vbox-autofit follows the window again.
+            let (output, current) = {
+                let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                let st = guard.as_ref().ok_or("display: RandR not available")?;
+                let cur = st.modes.iter().find(|m| (m.w, m.h) == st.size).map(|m| m.name.clone());
+                (st.output.clone(), cur)
+            };
+            if fixed_mode().is_some() {
+                set_fixed(None);
+                util::spawn("xrandr", &["--output", &output, "--preferred"])?;
+            } else if let Some(cur) = current {
+                set_fixed(Some(&cur));
             }
+            thread::spawn(|| {
+                thread::sleep(Duration::from_millis(500));
+                publish();
+            });
+            Ok(())
+        }
+        ["auto-toggle"] => {
             let pids = vmsvga_pids();
             if pids.is_empty() {
                 util::spawn("VBoxClient", &["--vmsvga"])?;

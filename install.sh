@@ -225,6 +225,7 @@ panel_on_amd() {
 
 # ------------------------------------------------------------ packages: Kali
 APT_PACKAGES=(
+    xz-utils
     # X11 (enough for a Kali installed without a desktop)
     xserver-xorg xinit xauth x11-xserver-utils x11-xkb-utils dbus-x11
     # desktop
@@ -440,17 +441,25 @@ install_font() { # <zip name> <fc family>
         return
     fi
     info "Installing font '$2' $NERD_FONTS_VERSION"
-    local url="https://github.com/ryanoasis/nerd-fonts/releases/download/$NERD_FONTS_VERSION/$1.zip"
+    # .tar.xz instead of .zip: same fonts, 20x smaller (JetBrainsMono.zip is
+    # 127 MB and looked frozen on slow connections; the .tar.xz is 6 MB).
+    local url="https://github.com/ryanoasis/nerd-fonts/releases/download/$NERD_FONTS_VERSION/$1.tar.xz"
     if [ "$DRY_RUN" -eq 1 ]; then
-        run curl -fsSL -o "/tmp/$1.zip" "$url"
-        run unzip -oq "/tmp/$1.zip" '*.ttf' -d "$dir"
+        run curl -fL -o "/tmp/$1.tar.xz" "$url"
+        run tar -xJf "/tmp/$1.tar.xz" -C "$dir" --wildcards '*.ttf'
         return
     fi
     tmp="$(mktemp -d)"
-    curl -fsSL -o "$tmp/$1.zip" "$url"
+    # Progress bar, retries, and give up if it stalls under 1 KB/s for 60 s.
+    if ! curl -fL --progress-bar --retry 3 --connect-timeout 20 \
+            --speed-limit 1024 --speed-time 60 -o "$tmp/$1.tar.xz" "$url"; then
+        warn "Could not download font '$2'; skipping it (run install.sh again later)"
+        rm -rf "$tmp"
+        return
+    fi
     rm -rf "$dir"
     mkdir -p "$dir"
-    unzip -oq "$tmp/$1.zip" '*.ttf' -d "$dir"
+    tar -xJf "$tmp/$1.tar.xz" -C "$dir" --wildcards '*.ttf'
     echo "$NERD_FONTS_VERSION" > "$dir/.version"
     rm -rf "$tmp"
 }

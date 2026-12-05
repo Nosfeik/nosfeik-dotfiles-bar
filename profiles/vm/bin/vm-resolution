@@ -1,0 +1,9 @@
+#!/bin/sh
+# Pone la resolución de la VM: la fija que elegiste en el menú de Pantalla de
+# la barra (~/.config/i3-local/resolution, p. ej. 1920x1200) o, si no hay, la
+# del tamaño de la ventana de VirtualBox/VMware (--preferred).
+f="$HOME/.config/i3-local/resolution"
+if [ -s "$f" ] && xrandr --output Virtual-1 --mode "$(head -n 1 "$f")" 2>/dev/null; then
+    exit 0
+fi
+exec xrandr --output Virtual-1 --preferred

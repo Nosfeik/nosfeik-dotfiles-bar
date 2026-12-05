@@ -10,7 +10,7 @@ pkill -u "$(id -u)" -f 'udevadm monitor --udev --subsystem-match=drm'
 udevadm monitor --udev --subsystem-match=drm | while read -r line; do
     case $line in
         *change*)
-            xrandr --output Virtual-1 --preferred
+            "$HOME/.config/i3-local/bin/vm-resolution"
             feh --no-fehbg --bg-fill "$HOME/.config/wallpaper"
             ;;
     esac

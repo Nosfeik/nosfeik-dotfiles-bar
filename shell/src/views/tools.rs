@@ -550,7 +550,7 @@ pub fn display(st: &State) -> Element<Msg> {
         children.push(
             ui::row(vec![
                 glyph("󰁌", 18.2, t::accent()).with(|s| s.margin.right = 10.9),
-                label("Ajustar al tamaño de la ventana de VirtualBox").expand(true),
+                label("Ajustar al tamaño de la ventana de la VM").expand(true),
                 switch.with(|s| s.margin.left = 8.0),
             ])
             .style(t::widget(t::RADII))
