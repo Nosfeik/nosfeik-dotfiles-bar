@@ -208,11 +208,11 @@ Hyprland conserva sus colores.
 - kitty: `~/.xprofile` exporta `KITTY_CONFIG_DIRECTORY=~/.config/i3-local/kitty`, que incluye el
   `kitty.conf` normal, `color.ini` y la paleta del modo. Sin `~/.config/kitty/kitty.conf` (VM
   recién instalada) kitty ignora ese `include` y solo lo avisa en stderr.
-- zsh: `~/.zshrc` carga `~/.config/i3-local/shell/mono.zsh` si `XDG_SESSION_TYPE=x11`. Antes de
-  cada prompt revisa el modo y carga `mono-dark.zsh` o `mono-light.zsh` (`LS_COLORS`,
-  zsh-syntax-highlighting y Powerlevel10k). Los genera `gen-mono.py` a partir de `~/.zshrc` y
-  `~/.p10k.zsh`: en oscuro cada azul pasa a un gris de la misma luminancia; en claro, además,
-  los colores claros se oscurecen para leerse sobre blanco.
+- zsh y lsd: `~/.zshrc` carga `~/.config/i3-local/shell/mono.zsh` si `XDG_SESSION_TYPE=x11`, y
+  ese carga `ansi.zsh` (`LS_COLORS`, zsh-syntax-highlighting y Powerlevel10k). `lsd/colors.yaml`
+  es lo mismo para lsd. Los dos usan números ANSI (0-15) en lugar de RGB, así que el tema lo
+  pone kitty con `color.ini` (oscuro) o `color-light.ini` (claro) y no hay versiones por modo.
+  Para cambiar el tema de la terminal basta con cambiar esos dos archivos.
 - GTK: en claro, los colores del blog (fondo `#fdfdfd`, texto `#1f1f1f`, acento `#1d4ed8`); en
   oscuro, los grises de la barra. GTK4/libadwaita: `gtk-4.0/gtk.css` trae los dos modos con
   `@media (prefers-color-scheme)` y `theme-mono` cambia `color-scheme` en gsettings, que libadwaita

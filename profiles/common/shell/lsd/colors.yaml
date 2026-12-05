@@ -1,0 +1,41 @@
+# Colores de lsd en la sesión i3 con números ANSI, igual que ansi.zsh: siguen la
+# paleta de kitty (color.ini o color-light.ini). theme-mono lo copia a
+# ~/.config/lsd/colors.yaml. Los de archivos y carpetas salen de LS_COLORS.
+user: 7
+group: 8
+permission:
+  read: 8
+  write: 8
+  exec: 8
+  exec-sticky: 13
+  no-access: 8
+  octal: 6
+  acl: 6
+  context: 8
+date:
+  hour-old: 15
+  day-old: 7
+  older: 8
+size:
+  none: 8
+  small: 7
+  medium: 12
+  large: 3
+inode:
+  valid: 8
+  invalid: 8
+links:
+  valid: 14
+  invalid: 1
+tree-edge: 8
+git-status:
+  default: 8
+  unmodified: 8
+  ignored: 8
+  new-in-index: 2
+  new-in-workdir: 2
+  typechange: 3
+  deleted: 1
+  renamed: 12
+  modified: 3
+  conflicted: 1

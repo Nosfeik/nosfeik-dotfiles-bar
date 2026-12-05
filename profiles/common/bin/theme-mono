@@ -11,8 +11,9 @@
 # Por modo:
 #   kitty  ~/.local/state/theme-mono/kitty.conf (lo incluye i3-local/kitty) y
 #          SIGUSR1 a kitty para recargar en vivo.
-#   zsh    ~/.local/state/theme-mono/mode; mono.zsh lo lee antes de cada prompt.
-#   lsd    ~/.config/lsd/colors.yaml (lsd no deja cambiar la ruta).
+#   zsh    nada por modo: ansi.zsh usa colores ANSI y kitty pone la paleta.
+#          ~/.local/state/theme-mono/mode queda como referencia.
+#   lsd    ~/.config/lsd/colors.yaml (lsd no deja cambiar la ruta), también ANSI.
 #   GTK4   ~/.config/gtk-4.0/gtk.css trae los dos modos (@media prefers-color-scheme);
 #          el modo lo da gsettings color-scheme, que libadwaita sigue en vivo.
 #          Sin portal (xdg-desktop-portal-gtk) libadwaita no ve color-scheme.
@@ -58,7 +59,7 @@ set_mode() {
     else
         cp "$COMMON/kitty/color.ini" "$STATE/kitty.conf"
     fi
-    take "$LSD" "# $MARK" "$COMMON/shell/lsd/colors-$mode.yaml"
+    take "$LSD" "# $MARK" "$COMMON/shell/lsd/colors.yaml"
     local gtk3_theme=nosfeik-$mode
     # Without the profile's template, at least the theme (xsettingsd needs a file).
     { grep -v '^Net/ThemeName ' "$XSETTINGS" 2>/dev/null || true
