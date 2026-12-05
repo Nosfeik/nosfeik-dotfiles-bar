@@ -1,0 +1,11 @@
+! HiDPI: pantalla 2560x1600 a escala 1.6 en la sesión de i3 (154 / 96 ≈ 1.6).
+! aylur-shell e i3 sacan su escala de Xft.dpi; tiene que estar cargado antes
+! de que arranque i3 (~/.Xresources lo carga ly/xinit).
+Xft.dpi: 154
+Xft.antialias: 1
+Xft.hinting: 1
+Xft.hintstyle: hintslight
+Xft.rgba: none
+! El cursor de Hyprland (Bibata-Modern-Ice 24) multiplicado por 1.6.
+Xcursor.theme: Bibata-Modern-Ice
+Xcursor.size: 38

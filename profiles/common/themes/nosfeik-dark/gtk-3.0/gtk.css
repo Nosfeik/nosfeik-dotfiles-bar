@@ -1,0 +1,32 @@
+/* GTK3 en la sesión i3, modo oscuro: adw-gtk3-dark con los grises de
+   aylur-shell, sin azul. theme-mono lo elige por xsettingsd (Net/ThemeName);
+   ver nosfeik-light/gtk-3.0/gtk.css. */
+@import url("file:///usr/share/themes/adw-gtk3-dark/gtk-3.0/gtk.css");
+@define-color accent_color #d4d4d4;
+@define-color accent_fg_color #171717;
+@define-color accent_bg_color #d4d4d4;
+@define-color window_bg_color #171717;
+@define-color window_fg_color #eeeeee;
+@define-color headerbar_bg_color #1c1c1c;
+@define-color headerbar_fg_color #eeeeee;
+@define-color headerbar_backdrop_color #171717;
+@define-color popover_bg_color #1f1f1f;
+@define-color popover_fg_color #eeeeee;
+@define-color view_bg_color #171717;
+@define-color view_fg_color #eeeeee;
+@define-color card_bg_color #1f1f1f;
+@define-color card_fg_color #eeeeee;
+@define-color dialog_bg_color #1f1f1f;
+@define-color dialog_fg_color #eeeeee;
+@define-color sidebar_bg_color #1c1c1c;
+@define-color sidebar_fg_color #eeeeee;
+@define-color secondary_sidebar_bg_color #1a1a1a;
+@define-color secondary_sidebar_fg_color #eeeeee;
+@define-color theme_selected_bg_color #3a3a3a;
+@define-color theme_selected_fg_color #ffffff;
+@define-color borders #2e2e2e;
+@define-color destructive_color #e67090;
+@define-color destructive_bg_color #e67090;
+@define-color success_color #43c383;
+@define-color warning_color #d8e77b;
+@define-color error_color #e67090;

@@ -1,0 +1,77 @@
+#!/bin/bash
+# Runs at boot before the display manager. Makes the AMD iGPU Xorg's primary GPU
+# only when the internal panel (eDP) is wired to it, i.e. the ASUS MUX is in
+# hybrid mode (gpu_mux_mode=1). In dGPU mode the panel hangs off the NVIDIA card
+# and an AMD-primary Xorg would leave it black, so the file is removed.
+set -u
+CONF=${CONF:-/etc/X11/xorg.conf.d/20-amd-primary.conf}
+
+panel_vendor() {
+    local c
+    for c in /sys/class/drm/card*-eDP-*; do
+        [ -e "$c" ] || continue
+        [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+        cat "$c/device/device/vendor"
+        return 0
+    done
+    return 1
+}
+
+# Xorg BusID ("PCI:bus:dev:func", decimal) of the first display controller
+# from <vendor>.
+bus_id() {
+    local dev addr
+    for dev in /sys/bus/pci/devices/*; do
+        [[ "$(cat "$dev/class")" == 0x03* ]] || continue
+        [ "$(cat "$dev/vendor")" = "$1" ] || continue
+        addr=${dev##*/}            # 0000:65:00.0
+        addr=${addr#*:}            # 65:00.0
+        printf 'PCI:%d:%d:%d\n' "0x${addr%%:*}" "0x$(echo "$addr" | cut -d: -f2 | cut -d. -f1)" "${addr##*.}"
+        return
+    done
+}
+
+# KMS drivers can still be probing when this starts.
+vendor=""
+for _ in $(seq 50); do
+    vendor=$(panel_vendor) && break
+    sleep 0.1
+done
+
+if [ "$vendor" = 0x1002 ]; then
+    # Explicit layout from NVIDIA's PRIME render offload docs: with only an
+    # OutputClass, the modesetting driver claims the NVIDIA card as a GPU
+    # screen before the nvidia driver does and Xorg dies with
+    # "modeset(G0): Failed to create pixmap".
+    amd=$(bus_id 0x1002) nv=$(bus_id 0x10de)
+    cat >"$CONF" <<CONF
+# Written by gpu-primary-guard: the panel is on the AMD iGPU (MUX hybrid).
+Section "ServerLayout"
+    Identifier "layout"
+    Screen 0 "amd"
+    Inactive "nvidia"
+    Option "AllowNVIDIAGPUScreens"
+EndSection
+
+Section "Device"
+    Identifier "amd"
+    Driver "modesetting"
+    BusID "$amd"
+EndSection
+
+Section "Screen"
+    Identifier "amd"
+    Device "amd"
+EndSection
+
+Section "Device"
+    Identifier "nvidia"
+    Driver "nvidia"
+    BusID "$nv"
+EndSection
+CONF
+    echo "panel on AMD: $CONF written"
+else
+    rm -f "$CONF"
+    echo "panel on ${vendor:-unknown}: $CONF removed"
+fi

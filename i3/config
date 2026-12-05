@@ -1,0 +1,133 @@
+# i3 config — translation of Aylur's hyprland.conf (branch `eww`) for X11.
+# Hyprland → i3 notes are inline. mod = Super.
+#
+# This file is the base shared by every machine. Binds, rules and autostart
+# that change between machines live in a profile, loaded by the `include` at
+# the end (profiles/<name>/i3.conf → ~/.config/i3-local/profile.conf):
+#   profiles/vm      Kali VM on VirtualBox: the rest of Aylur's binds.
+#   profiles/laptop  ROG Zephyrus G16: the binds of the user's Hyprland/Ambxst.
+# See profiles/README.md.
+
+set $mod Mod4
+set $term kitty
+
+# ---------------------------------------------------------------- the bar
+# Bar position: left (Aylur's vertical bar) or top (Aylur's topbar setup).
+# `aylur-shell bar` opens the bar and sets i3's gaps so
+# tiled windows never go under it. This is only the starting position:
+# $mod+Shift+b switches it and the choice is remembered across reloads and
+# logins (~/.cache/bar-daemon/bar-position; delete it to use this one again).
+set $bar_position left
+
+# ---------------------------------------------------------------- look
+# theme.conf: gaps_in = 8, gaps_out = 16, border_size = 2, rounding = 11
+# Hyprland's gaps_in is per side (8 + 8 between windows); i3 adds the
+# inner gap to the outer one at the screen edges, so inner 16 / outer 0
+# gives 16px between windows and 16px to the screen edge, like Hyprland.
+# The bar's reserved width (LEFT_RESERVED/TOP_RESERVED in aylur-shell) counts
+# on this inner 16: don't change it in a profile.
+# The rounding (11px) is done by picom.
+gaps inner 16
+gaps outer 0
+default_border pixel 2
+default_floating_border pixel 2
+hide_edge_borders none
+font pango:Ubuntu Nerd Font 10
+
+# col.active_border = rgba(51a4e766): i3 borders have no alpha, so the 40%
+# blue is pre-blended over Aylur's background (#171717).
+# col.inactive_border = rgb(2a2a2a)
+# class                 border  backgr. text    indicator child_border
+client.focused          #2e4f6a #2e4f6a #eeeeee #2e4f6a   #2e4f6a
+client.focused_inactive #2a2a2a #2a2a2a #eeeeee #2a2a2a   #2a2a2a
+client.unfocused        #2a2a2a #2a2a2a #eeeeee #2a2a2a   #2a2a2a
+client.urgent           #e67090 #e67090 #171717 #e67090   #e67090
+client.background       #171717
+
+# settings.conf: follow_mouse = 1, dwindle with preserve_split
+focus_follows_mouse yes
+default_orientation auto
+workspace_layout default
+
+# ---------------------------------------------------------------- rules
+# rules.conf (windowrule = float, ...)
+for_window [class="(?i)rofi"] floating enable
+for_window [class="(?i)gnome-calculator"] floating enable
+for_window [class="(?i)nautilus"] floating enable
+for_window [class="(?i)pavucontrol"] floating enable
+for_window [class="(?i)nm-connection-editor"] floating enable
+for_window [class="(?i)gnome-control-center"] floating enable
+for_window [title="(?i)color picker"] floating enable
+for_window [class="(?i)transmission"] floating enable
+for_window [window_role="pop-up"] floating enable
+for_window [window_type="dialog"] floating enable
+# aylur-shell: the launcher, clipboard, wallpaper picker and power menu are managed windows (they
+# need keyboard focus); the bar and the other popups are override-redirect.
+for_window [class="^aylur-shell$"] floating enable, border pixel 0, move position 0 0
+
+# ---------------------------------------------------------------- autostart
+# The wallpaper (feh) and the shell itself start from the profile: each
+# machine needs its own steps before them (xrdb, xrandr...).
+exec --no-startup-id picom --config ~/.config/picom/picom.conf
+exec_always --no-startup-id aylur-shell bar default $bar_position
+
+# ---------------------------------------------------------------- binds
+floating_modifier $mod
+tiling_drag modifier titlebar
+
+# Print: region / whole screen, watermarked, saved to ~/Pictures/Screenshots and copied
+bindsym Print exec --no-startup-id ~/.config/i3/scripts/take_edit_copy.sh region
+bindsym Shift+Print exec --no-startup-id ~/.config/i3/scripts/take_edit_copy.sh full
+
+# Launchers (same keys in Aylur's config and in Ambxst)
+bindsym $mod+Return exec --no-startup-id $term
+bindsym $mod+d exec --no-startup-id aylur-shell toggle app_launcher
+# wallpaper picker (images from ~/.config/wallpapers)
+bindsym $mod+comma exec --no-startup-id aylur-shell toggle wallpapers
+# clipboard history, resolution menu, next keyboard layout (additions)
+bindsym $mod+v exec --no-startup-id aylur-shell toggle clipboard
+bindsym $mod+Shift+d exec --no-startup-id aylur-shell toggle display
+bindsym $mod+space exec --no-startup-id aylur-shell keyboard next
+# switch the bar between left and top (remembered)
+bindsym $mod+Shift+b exec --no-startup-id aylur-shell bar toggle
+
+# Bindings
+bindsym Control+Mod1+Delete exit
+bindsym $mod+q kill
+
+# Switch workspaces (the bar shows the fixed workspaces 1-10). `aylur-shell
+# workspace N` runs `workspace number N` after tagging the windows with the
+# direction (_AYLUR_WS_DIR) so picom can slide the right way; it works without
+# the daemon too.
+bindsym $mod+1 exec --no-startup-id aylur-shell workspace 1
+bindsym $mod+2 exec --no-startup-id aylur-shell workspace 2
+bindsym $mod+3 exec --no-startup-id aylur-shell workspace 3
+bindsym $mod+4 exec --no-startup-id aylur-shell workspace 4
+bindsym $mod+5 exec --no-startup-id aylur-shell workspace 5
+bindsym $mod+6 exec --no-startup-id aylur-shell workspace 6
+bindsym $mod+7 exec --no-startup-id aylur-shell workspace 7
+bindsym $mod+8 exec --no-startup-id aylur-shell workspace 8
+bindsym $mod+9 exec --no-startup-id aylur-shell workspace 9
+bindsym $mod+0 exec --no-startup-id aylur-shell workspace 10
+
+# Audio / media keys. `aylur-shell volume` moves 5% capped at 100% (same as
+# wpctl -l 1 in Hyprland) and shows the bar's OSD.
+bindsym XF86AudioRaiseVolume exec --no-startup-id aylur-shell volume up
+bindsym XF86AudioLowerVolume exec --no-startup-id aylur-shell volume down
+bindsym XF86AudioMute        exec --no-startup-id aylur-shell volume mute-toggle
+bindsym XF86AudioMicMute     exec --no-startup-id aylur-shell volume mic-toggle
+bindsym XF86AudioPlay        exec --no-startup-id aylur-shell player preferred play-pause
+bindsym XF86AudioPause       exec --no-startup-id aylur-shell player preferred play-pause
+bindsym XF86AudioStop        exec --no-startup-id aylur-shell player preferred play-pause
+bindsym XF86AudioPrev        exec --no-startup-id aylur-shell player preferred prev
+bindsym XF86AudioNext        exec --no-startup-id aylur-shell player preferred next
+
+# i3 specifics (no Hyprland counterpart): reload/restart.
+# `reload` resets gaps to the values above but, unlike `restart`, does not
+# re-run exec_always: without re-running `bar`, windows slide under the bar.
+# The resize mode is in each profile (it opens with a different key).
+bindsym $mod+Shift+r reload; exec --no-startup-id aylur-shell bar default $bar_position
+bindsym $mod+Shift+c restart
+
+# Per-machine profile (profiles/<name>/i3.conf) and extras. Missing files are fine.
+include ~/.config/i3-local/*.conf

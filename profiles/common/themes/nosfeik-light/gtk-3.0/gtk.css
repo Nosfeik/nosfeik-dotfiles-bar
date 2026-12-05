@@ -1,0 +1,36 @@
+/* GTK3 en la sesión i3, modo claro: adw-gtk3 (solo la variante clara: sin
+   gtk-dark.css aquí, el gtk-application-prefer-dark-theme=true de settings.ini
+   no tiene a qué cambiar) con los colores del blog (src/styles/theme.css),
+   fondo #fdfdfd, texto #1f1f1f y acento #1d4ed8.
+   theme-mono lo elige por xsettingsd (Net/ThemeName). Los colores van aquí y no
+   en ~/.config/gtk-3.0/gtk.css porque GTK3 lee ese archivo una sola vez: así las
+   apps abiertas cambian de modo en vivo. */
+@import url("file:///usr/share/themes/adw-gtk3/gtk-3.0/gtk.css");
+@define-color accent_color #1d4ed8;
+@define-color accent_fg_color #fdfdfd;
+@define-color accent_bg_color #1d4ed8;
+@define-color window_bg_color #fdfdfd;
+@define-color window_fg_color #1f1f1f;
+@define-color headerbar_bg_color #f5f5f5;
+@define-color headerbar_fg_color #1f1f1f;
+@define-color headerbar_backdrop_color #fdfdfd;
+@define-color popover_bg_color #ffffff;
+@define-color popover_fg_color #1f1f1f;
+@define-color view_bg_color #fdfdfd;
+@define-color view_fg_color #1f1f1f;
+@define-color card_bg_color #f3f3f3;
+@define-color card_fg_color #1f1f1f;
+@define-color dialog_bg_color #ffffff;
+@define-color dialog_fg_color #1f1f1f;
+@define-color sidebar_bg_color #f5f5f5;
+@define-color sidebar_fg_color #1f1f1f;
+@define-color secondary_sidebar_bg_color #f9f9f9;
+@define-color secondary_sidebar_fg_color #1f1f1f;
+@define-color theme_selected_bg_color #1d4ed8;
+@define-color theme_selected_fg_color #fdfdfd;
+@define-color borders #d0d0d0;
+@define-color destructive_color #c01c28;
+@define-color destructive_bg_color #c01c28;
+@define-color success_color #1f8a54;
+@define-color warning_color #946300;
+@define-color error_color #c01c28;

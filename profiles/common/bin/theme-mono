@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Colores de la barra (grises, sin azul) solo en la sesión i3, siguiendo su
+# modo claro/oscuro.
+#
+#   theme-mono apply        autostart de i3: guarda los originales compartidos con
+#                           Hyprland y aplica el modo actual de la barra.
+#   theme-mono dark|light   cambia de modo; lo llama aylur-shell al cambiar de
+#                           tema (~/.config/aylur-shell/on-theme).
+#   theme-mono restore      startup de Hyprland: devuelve los originales.
+#
+# Por modo:
+#   kitty  ~/.local/state/theme-mono/kitty.conf (lo incluye i3-local/kitty) y
+#          SIGUSR1 a kitty para recargar en vivo.
+#   zsh    ~/.local/state/theme-mono/mode; mono.zsh lo lee antes de cada prompt.
+#   lsd    ~/.config/lsd/colors.yaml (lsd no deja cambiar la ruta).
+#   GTK4   ~/.config/gtk-4.0/gtk.css trae los dos modos (@media prefers-color-scheme);
+#          el modo lo da gsettings color-scheme, que libadwaita sigue en vivo.
+#          Sin portal (xdg-desktop-portal-gtk) libadwaita no ve color-scheme.
+#   GTK3   el tema por xsettingsd, que las apps abiertas siguen en vivo:
+#          nosfeik-dark (adw-gtk3-dark) o nosfeik-light (adw-gtk3 sin variante
+#          oscura, porque settings.ini, compartido con Hyprland, pide prefer-dark),
+#          los dos con los colores del modo. ~/.config/gtk-3.0/gtk.css queda vacío:
+#          GTK3 lo lee una sola vez y sus colores taparían los del tema nuevo.
+#          xsettingsd lee ~/.local/state/theme-mono/xsettingsd.conf (SIGHUP), que
+#          sale de la plantilla del perfil activo (~/.config/xsettingsd/xsettingsd.conf,
+#          enlazada a profiles/<perfil>/xsettingsd.conf) cambiando Net/ThemeName.
+# Los archivos de gtk-{3,4}.0 los escribe Ambxst en Hyprland; restore los devuelve.
+# Vive en profiles/common: lo usan los dos perfiles.
+set -euo pipefail
+COMMON="$(dirname "$(readlink -f "$0")")/.."
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/theme-mono"
+XSETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/xsettingsd/xsettingsd.conf"
+BAR_THEME="${XDG_CACHE_HOME:-$HOME/.cache}/bar-daemon/theme"
+MARK="theme-mono"
+
+GTK3="$HOME/.config/gtk-3.0/gtk.css"
+GTK4="$HOME/.config/gtk-4.0/gtk.css"
+LSD="$HOME/.config/lsd/colors.yaml"
+
+ours() { [ -f "$1" ] && head -1 "$1" | grep -qF "$MARK"; }
+saved() { echo "$STATE/$(echo "${1#"$HOME"/.config/}" | tr / _)"; }
+
+# Save the user's original once (never our own copy) and write ours.
+take() { # target header source
+    if [ -f "$1" ] && ! ours "$1"; then
+        cp "$1" "$(saved "$1")"
+    fi
+    mkdir -p "$(dirname "$1")"
+    { echo "$2"; cat "$3"; } >"$1"
+}
+
+set_mode() {
+    local mode=$1
+    mkdir -p "$STATE"
+    echo "$mode" >"$STATE/mode"
+    if [ "$mode" = light ]; then
+        cp "$COMMON/kitty/color-light.ini" "$STATE/kitty.conf"
+    else
+        cp "$COMMON/kitty/color.ini" "$STATE/kitty.conf"
+    fi
+    take "$LSD" "# $MARK" "$COMMON/shell/lsd/colors-$mode.yaml"
+    local gtk3_theme=nosfeik-$mode
+    # Without the profile's template, at least the theme (xsettingsd needs a file).
+    { grep -v '^Net/ThemeName ' "$XSETTINGS" 2>/dev/null || true
+      echo "Net/ThemeName \"$gtk3_theme\""; } >"$STATE/xsettingsd.conf"
+    pkill -HUP -x -u "$(id -u)" xsettingsd 2>/dev/null || true
+    gsettings set org.gnome.desktop.interface color-scheme "prefer-$mode" 2>/dev/null || true
+    # Reload the config of the running kitty instances (only this user's).
+    pkill -USR1 -x -u "$(id -u)" kitty 2>/dev/null || true
+}
+
+case "${1:-}" in
+    apply)
+        mkdir -p "$STATE"
+        # Hyprland's color-scheme, given back by restore.
+        if [ ! -f "$STATE/color-scheme" ]; then
+            gsettings get org.gnome.desktop.interface color-scheme >"$STATE/color-scheme" 2>/dev/null || true
+        fi
+        take "$GTK3" "/* $MARK */" "$COMMON/gtk/gtk3.css"
+        take "$GTK4" "/* $MARK */" "$COMMON/gtk/gtk4.css"
+        mode=$(cat "$BAR_THEME" 2>/dev/null || true)
+        [ "$mode" = light ] || mode=dark
+        set_mode "$mode"
+        ;;
+    dark | light)
+        set_mode "$1"
+        ;;
+    restore)
+        for f in "$GTK3" "$GTK4" "$LSD"; do
+            if ours "$f" && [ -f "$(saved "$f")" ]; then
+                cp "$(saved "$f")" "$f"
+            fi
+        done
+        if [ -s "$STATE/color-scheme" ]; then
+            gsettings set org.gnome.desktop.interface color-scheme "$(tr -d "'" <"$STATE/color-scheme")" 2>/dev/null || true
+            rm -f "$STATE/color-scheme"
+        fi
+        ;;
+    *) echo "usage: theme-mono apply|dark|light|restore" >&2; exit 2 ;;
+esac

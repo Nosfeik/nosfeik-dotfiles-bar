@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Nosfeik Light
+Comment=adw-gtk3 claro con los colores del blog, sin gtk-dark.css para que prefer-dark no la oscurezca (sesión i3)

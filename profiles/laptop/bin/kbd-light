@@ -1,0 +1,17 @@
+#!/bin/sh
+# Fn+F4 (tecla Aura, XF86Launch3). El teclado de la GA605KP solo soporta el
+# modo Static, así que en vez de cambiar de efecto (lo que hacía Hyprland con
+# `asusctl aura effect --next-mode`) la tecla recorre el brillo:
+# off → low → med → high → off.
+cur=$(asusctl leds get 2>/dev/null | sed -n 's/.*brightness: *//p')
+case $cur in
+    High) asusctl leds set off >/dev/null ;;
+    *) asusctl leds next >/dev/null ;;
+esac
+new=$(asusctl leds get 2>/dev/null | sed -n 's/.*brightness: *//p')
+case $new in
+    Off) v=0 ;; Low) v=33 ;; Med) v=66 ;; High) v=100 ;; *) v=0 ;;
+esac
+f=${XDG_RUNTIME_DIR:-/tmp}/i3-osd-kbd
+id=$(cat "$f" 2>/dev/null)
+notify-send -a Teclado -t 1200 -p ${id:+-r $id} -h int:value:$v "Luz del teclado" "${new:-?}" > "$f"

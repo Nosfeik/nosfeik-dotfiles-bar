@@ -1,0 +1,15 @@
+#!/bin/sh
+# Pone el panel de la laptop a 2560x1600 @ 240 Hz y lo marca como primary
+# (los workspaces 1-5 van al primary, como en monitors.lua).
+# El nombre de la salida cambia según qué GPU maneja el panel: eDP-* con la
+# Radeon, DP-0 con la RTX (nvidia). Uso la primera eDP conectada y, si no hay,
+# la salida conectada que tenga el modo 2560x1600 a 240 Hz.
+out=$(xrandr --query | awk '
+    / disconnected/ { name = ""; next }
+    / connected/ { name = $1; if (name ~ /^eDP/ && !edp) edp = name; next }
+    name && /^ +2560x1600 / && /240\./ && !hz { hz = name }
+    END { print (edp ? edp : hz) }')
+[ -n "$out" ] || exit 1
+# panel-mode -n: solo imprime la salida detectada.
+[ "$1" = -n ] && { echo "$out"; exit 0; }
+xrandr --output "$out" --mode 2560x1600 --rate 240 --primary

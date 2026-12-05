@@ -1,0 +1,101 @@
+# nosfeik-dotfiles-bar
+
+Mi barra para **i3 (X11)**, escrita en **Rust**. Está basada en la barra `eww` de
+[Aylur](https://github.com/Aylur/dotfiles/tree/eww), pero ya no usa eww: todo es un solo binario
+(`aylur-shell`) que dibuja la barra, los popups, las notificaciones y los OSD directo sobre X11.
+
+Funciona igual en una laptop (nativo) y en una máquina virtual. Un solo repo, una sola rama.
+
+![Barra con el panel de ajustes rápidos](docs/img/panel.png)
+
+## Instalación
+
+```bash
+git clone https://github.com/Nosfeik/nosfeik-dotfiles-bar ~/nosfeik-dotfiles-bar
+cd ~/nosfeik-dotfiles-bar
+./install.sh --laptop --arch    # o: ./install.sh --vm --kali
+```
+
+Córrelo como tu usuario normal, pide `sudo` cuando lo necesita. Al terminar, cierra sesión y entra
+a la sesión **i3**. Para actualizar: `git pull` y otra vez `./install.sh`.
+
+Desde una Kali sin escritorio también jala en una línea:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nosfeik/nosfeik-dotfiles-bar/main/bootstrap.sh | bash -s -- --vm
+```
+
+| Perfil | Para qué |
+|---|---|
+| `--laptop` | Nativo. picom con GPU (glx), blur y animaciones, atajos de Hyprland, teclas de la ROG. |
+| `--vm` | VirtualBox o VMware. picom con xrender (CPU), atajos de Aylur, ajuste automático de resolución. |
+
+## Qué trae
+
+- Barra vertical u horizontal con workspaces, reloj, tray y estado (volumen, red, batería, notificaciones).
+- Panel de ajustes rápidos con volumen, brillo, red, no molestar, micrófono y modo oscuro.
+- Notificaciones con acciones (Responder, etc.) y OSD de volumen, brillo y perfil de energía.
+- Launcher de apps, portapapeles, wallpapers, calendario con clima, menú de apagado.
+- En la laptop: panel ROG (perfiles, límite de carga, teclado) y gestos de 3 dedos.
+
+<p>
+  <img src="docs/img/launcher.png" height="300" alt="Launcher">
+  <img src="docs/img/calendario.png" height="300" alt="Calendario">
+</p>
+
+![Menú de apagado](docs/img/apagado.png)
+
+## Consumo
+
+Medido con la barra en reposo durante 60 s:
+
+| | CPU | RAM |
+|---|---:|---:|
+| Laptop (2560x1600, escala 1.6) | 0.17 % de un núcleo | 44 MB |
+| VM Kali (1920x1080, 2 vCPU) | 0.07 % de un núcleo | 35 MB |
+
+Contra la versión original con eww, en la misma VM y con el mismo benchmark:
+
+| | eww | aylur-shell |
+|---|---:|---:|
+| CPU en reposo | 0.140 % | 0.032 % |
+| RAM en reposo | 115 MB | 24 MB |
+| Abrir y cerrar un popup | 525 ms de CPU | 10 ms |
+| Una tecla en el launcher | 132 ms de CPU | 3.5 ms |
+
+El binario pesa 8 MB. El detalle del benchmark está en
+[`shell/tools/BENCH_FINAL.md`](shell/tools/BENCH_FINAL.md).
+
+## Atajos principales
+
+| Atajo | Qué hace |
+|---|---|
+| `Super + Enter` | Terminal (kitty) |
+| `Super + D` | Launcher |
+| `Super + A` | Ajustes rápidos |
+| `Super + V` | Portapapeles |
+| `Super + ,` | Wallpapers |
+| `Super + Shift + Q` | Menú de apagado |
+| `Print` | Captura de una región |
+
+En el perfil laptop los demás atajos son los de Hyprland; en el de VM, los de Aylur.
+
+## Estructura
+
+| Ruta | Qué hay |
+|---|---|
+| `shell/` | La barra en Rust. Ver [`shell/ARCHITECTURE.md`](shell/ARCHITECTURE.md). |
+| `i3/` | Config base de i3 y scripts. |
+| `profiles/` | Lo que cambia entre laptop y VM: atajos, picom, Xresources. |
+| `eww/assets/` | Imágenes: wallpapers, avatar, íconos del menú de apagado. |
+| `install.sh` | Instalador para Kali y Arch. |
+
+Todo lo demás (qué instala, cómo probar, notas de cada parte) está en [`docs/DETALLES.md`](docs/DETALLES.md).
+
+## Créditos
+
+- [Aylur](https://github.com/Aylur/dotfiles/tree/eww): el diseño original de la barra, los
+  íconos del menú de apagado y los wallpapers. Este repo es un port de su rama `eww`.
+- [Phosphor Icons](https://phosphoricons.com): los íconos de la barra.
+
+Licencia: [CC BY-NC 4.0](LICENSE), la misma del repo de Aylur.

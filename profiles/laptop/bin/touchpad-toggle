@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fn+F10. Busca el touchpad por id: al apagarlo xinput lo deja como
+# "floating slave" y ya no se encuentra con el prefijo pointer:.
+id=$(xinput list | sed -n 's/.*ASUF1209:00 2808:0219 Touchpad.*id=\([0-9]*\).*/\1/p' | head -1)
+[ -n "$id" ] || exit 1
+if xinput list-props "$id" | grep -q 'Device Enabled ([0-9]*):[[:space:]]*1$'; then
+    xinput disable "$id"; s=Apagado
+else
+    xinput enable "$id"; s=Prendido
+fi
+f=${XDG_RUNTIME_DIR:-/tmp}/i3-osd-touchpad
+id_n=$(cat "$f" 2>/dev/null)
+notify-send -a Touchpad -t 1200 -p ${id_n:+-r $id_n} "Touchpad" "$s" > "$f"

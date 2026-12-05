@@ -1,0 +1,950 @@
+#!/usr/bin/env bash
+# Installer for the i3 port of Aylur's bar (aylur-shell) on X11.
+#
+#   ./install.sh [--vm | --laptop] [--kali | --arch] [options]
+#
+# Profile (profiles/<name>, see profiles/README.md). Asked interactively when
+# omitted and stdin is a terminal:
+#   --vm            Kali in VirtualBox/VMware: Aylur's binds, xrender picom
+#   --laptop        ROG Zephyrus G16 (AMD iGPU + NVIDIA dGPU): Hyprland binds
+# Distro (autodetected from /etc/os-release when omitted):
+#   --kali          apt; builds ly as login manager (works from a Kali without a desktop)
+#   --arch          pacman; keeps the display manager that is already enabled
+# Options:
+#   --no-packages   skip apt/pacman (packages already installed); --no-apt is an alias
+#   --no-ly         Kali: keep the current login manager instead of ly
+#   --dry-run       print every action without doing anything
+#   -h, --help      this help
+#
+# Idempotent: run it again after `git pull` to rebuild and relink. Run it as
+# your normal user; sudo is used for packages, /usr/local/bin and /etc.
+
+set -euo pipefail
+
+NERD_FONTS_VERSION="v3.5.1"
+# ly is not packaged in Kali/Debian: it is built with Zig. v1.3.2 is the
+# newest release whose dependencies all live on GitHub; Zig comes from the
+# official builds published on PyPI (package "ziglang").
+LY_VERSION="v1.3.2"
+ZIG_VERSION="0.15.1"
+LY_TTY="2"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/aylur-i3/src"
+FONT_DIR="$HOME/.local/share/fonts"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+BIN_DIR="/usr/local/bin"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nosfeik-dotfiles-bar-backup-$STAMP"
+
+PROFILE=""
+DISTRO=""
+DO_PACKAGES=1
+DO_LY=1
+DRY_RUN=0
+
+if [ -t 1 ]; then
+    C_RED=$'\033[1;31m' C_BLUE=$'\033[1;34m' C_YELLOW=$'\033[1;33m' C_DIM=$'\033[2m' C_OFF=$'\033[0m'
+else
+    C_RED="" C_BLUE="" C_YELLOW="" C_DIM="" C_OFF=""
+fi
+usage() { sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0"; }
+die() { printf '%sxx%s %s\n' "$C_RED" "$C_OFF" "$*" >&2; exit 1; }
+info() { printf '%s==>%s %s\n' "$C_BLUE" "$C_OFF" "$*"; }
+warn() { printf '%s!!%s %s\n' "$C_YELLOW" "$C_OFF" "$*" >&2; }
+dry() { printf '%s[dry-run]%s ' "$C_DIM" "$C_OFF"; }
+
+set_once() { # <var> <value> <flag>
+    local cur="${!1}"
+    [ -z "$cur" ] || [ "$cur" = "$2" ] || die "$3 conflicts with --$cur"
+    printf -v "$1" '%s' "$2"
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --vm) set_once PROFILE vm "$arg" ;;
+        --laptop) set_once PROFILE laptop "$arg" ;;
+        --kali) set_once DISTRO kali "$arg" ;;
+        --arch) set_once DISTRO arch "$arg" ;;
+        --no-packages|--no-apt) DO_PACKAGES=0 ;;
+        --no-ly) DO_LY=0 ;;
+        --dry-run) DRY_RUN=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; die "unknown option: $arg" ;;
+    esac
+done
+
+# ------------------------------------------------------------ helpers
+# Every action that changes the system goes through one of these, so
+# --dry-run prints exactly what a real run would do.
+run() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        dry
+        printf '%q ' "$@"
+        printf '\n'
+    else
+        "$@"
+    fi
+}
+
+# <path> <content> [sudo]: write a file only if its content changes.
+write_file() {
+    local path="$1" content="$2" sudo=()
+    [ "${3:-}" = sudo ] && sudo=(sudo)
+    if [ -f "$path" ] && [ "$(cat "$path")" = "$content" ]; then
+        info "$path already up to date"
+        return
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        dry
+        printf 'write %s:\n' "$path"
+        printf '%s\n' "$content" | sed 's/^/    | /'
+        return
+    fi
+    [ -d "$(dirname "$path")" ] || "${sudo[@]}" mkdir -p "$(dirname "$path")"
+    printf '%s\n' "$content" | "${sudo[@]}" tee "$path" >/dev/null
+    info "Wrote $path"
+}
+
+# Move <path> into $BACKUP_DIR, keeping its path relative to $HOME.
+backup() {
+    local path="$1" rel dest
+    rel="${path#"$HOME"/}"
+    dest="$BACKUP_DIR/$rel"
+    info "Backing up $path -> $dest"
+    [ -d "$(dirname "$dest")" ] || run mkdir -p "$(dirname "$dest")"
+    run mv "$path" "$dest"
+}
+
+# Symlink <dst> -> <src>, backing up whatever was at <dst>.
+link() {
+    local src="$1" dst="$2"
+    [ -e "$src" ] || die "missing in the repo: $src"
+    if [ -L "$dst" ] && [ "$(readlink -f "$dst")" = "$(readlink -f "$src")" ]; then
+        info "$dst already linked"
+        return
+    fi
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+        backup "$dst"
+    fi
+    [ -d "$(dirname "$dst")" ] || run mkdir -p "$(dirname "$dst")"
+    run ln -s "$src" "$dst"
+    info "Linked $dst -> $src"
+}
+
+# Make sure <dir> is a real directory (older installs symlinked whole dirs).
+real_dir() {
+    if [ -L "$1" ]; then
+        backup "$1"
+    fi
+    [ -d "$1" ] || run mkdir -p "$1"
+}
+
+# Yes/no question; default answer when stdin is not a terminal or in --dry-run.
+ask() { # <question> <default y|n>
+    local reply
+    if [ "$DRY_RUN" -eq 1 ] || [ ! -t 0 ]; then
+        [ "$DRY_RUN" -eq 1 ] && info "(would ask: $1 — assuming '$2')"
+        [ "$2" = y ]
+        return
+    fi
+    read -r -p "$1 [$([ "$2" = y ] && echo Y/n || echo y/N)] " reply
+    reply="${reply:-$2}"
+    [[ "$reply" =~ ^[YySs] ]]
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# ------------------------------------------------------------ profile and distro
+if [ "$(id -u)" -eq 0 ]; then
+    die "Run this script as your normal user (it calls sudo when needed)."
+fi
+
+if [ -z "$PROFILE" ]; then
+    if [ -t 0 ]; then
+        echo "Which profile?"
+        echo "  1) vm      Kali in VirtualBox/VMware"
+        echo "  2) laptop  ROG Zephyrus G16 (AMD + NVIDIA)"
+        read -r -p "Profile [1/2]: " reply
+        case "$reply" in
+            1|vm) PROFILE=vm ;;
+            2|laptop) PROFILE=laptop ;;
+            *) die "no profile chosen" ;;
+        esac
+    else
+        usage >&2
+        die "no profile given and stdin is not a terminal: pass --vm or --laptop"
+    fi
+fi
+
+if [ -z "$DISTRO" ]; then
+    # shellcheck source=/dev/null
+    os_id="$(. /etc/os-release 2>/dev/null && echo "${ID:-} ${ID_LIKE:-}")"
+    case " $os_id " in
+        *" kali "*) DISTRO=kali ;;
+        *" arch "*) DISTRO=arch ;;
+        *) die "could not detect the distro (/etc/os-release: '$os_id'): pass --kali or --arch" ;;
+    esac
+    info "Detected distro: $DISTRO"
+fi
+if [ "$DISTRO" = arch ] && [ "$DO_LY" -eq 0 ]; then
+    info "--no-ly has no effect on Arch (ly is never installed there)"
+fi
+
+PROFILE_DIR="$REPO/profiles/$PROFILE"
+[ -d "$PROFILE_DIR" ] || die "missing profile directory: $PROFILE_DIR"
+# Bar colors (theme-mono, kitty, zsh, lsd, GTK, icons) shared by both profiles.
+COMMON_DIR="$REPO/profiles/common"
+VIRT="$(systemd-detect-virt 2>/dev/null || true)"
+info "Profile: $PROFILE, distro: $DISTRO, virtualization: ${VIRT:-none}$([ "$DRY_RUN" -eq 1 ] && echo ', DRY RUN')"
+
+# Both an AMD iGPU and an NVIDIA dGPU (PCI class 0x03xx = display controllers).
+hybrid_amd_nvidia() {
+    local dev amd=0 nvidia=0
+    for dev in /sys/bus/pci/devices/*; do
+        [[ "$(cat "$dev/class" 2>/dev/null)" == 0x03* ]] || continue
+        case "$(cat "$dev/vendor" 2>/dev/null)" in
+            0x1002) amd=1 ;;
+            0x10de) nvidia=1 ;;
+        esac
+    done
+    [ "$amd" -eq 1 ] && [ "$nvidia" -eq 1 ]
+}
+
+# The internal panel (eDP) is wired to the AMD GPU. False on ASUS laptops with
+# the MUX in dGPU mode (asus-armoury gpu_mux_mode=0): there the panel hangs off
+# the NVIDIA card and an AMD-primary Xorg would leave it black.
+panel_on_amd() {
+    local c
+    for c in /sys/class/drm/card*-eDP-*; do
+        [ -e "$c" ] || continue
+        [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+        [ "$(cat "$c/device/device/vendor" 2>/dev/null)" = 0x1002 ] && return 0
+    done
+    return 1
+}
+
+# ------------------------------------------------------------ packages: Kali
+APT_PACKAGES=(
+    # X11 (enough for a Kali installed without a desktop)
+    xserver-xorg xinit xauth x11-xserver-utils x11-xkb-utils dbus-x11
+    # desktop
+    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick
+    adwaita-icon-theme hicolor-icon-theme fonts-dejavu-core brightnessctl
+    # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
+    pipewire pipewire-pulse wireplumber pavucontrol
+    network-manager
+    # build tools
+    git curl unzip ca-certificates build-essential pkg-config fontconfig python3-venv
+    # aylur-shell: links libxkbcommon, libpulse is dlopen'ed
+    libxkbcommon-dev libpulse0
+    # xcolor build deps
+    libx11-xcb-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev
+)
+APT_LY=(libpam0g-dev libxcb-xkb-dev)
+APT_LAPTOP=(xss-lock xinput python3 iw playerctl policykit-1-gnome)
+# theme-mono (both profiles): xsettingsd hands GTK its theme, icons and DPI;
+# libadwaita follows color-scheme only through the settings portal
+# (xdg-desktop-portal-gtk reads it from GSettings, dconf backend).
+APT_THEME=(xsettingsd libglib2.0-bin dconf-gsettings-backend gsettings-desktop-schemas
+    xdg-desktop-portal xdg-desktop-portal-gtk)
+
+apt_has() { [ -n "$(apt-cache madison "$1" 2>/dev/null)" ]; }
+
+install_apt() {
+    local pkgs=("${APT_PACKAGES[@]}" "${APT_THEME[@]}") p
+    [ "$DO_LY" -eq 1 ] && pkgs+=("${APT_LY[@]}")
+    [ "$PROFILE" = laptop ] && pkgs+=("${APT_LAPTOP[@]}")
+    info "Installing packages with apt"
+    run sudo apt-get update
+    # Optional theme packages, only if this release has them: a missing package
+    # aborts the whole apt-get install. adw-gtk3 falls back to the GitHub release
+    # (install_adw_gtk3); papirus-icon-theme is what nosfeik-grey inherits from
+    # when WhiteSur-dark is not installed (the laptop has WhiteSur).
+    local optional=(lsd adw-gtk3 adw-gtk3-theme)
+    [ "$PROFILE" = vm ] && optional+=(papirus-icon-theme)
+    for p in "${optional[@]}"; do
+        if apt_has "$p"; then
+            pkgs+=("$p")
+        else
+            info "Package $p not available here; skipping it"
+        fi
+    done
+    # Kali and Debian 13 split nm-connection-editor out of network-manager-gnome;
+    # Debian 12 and Ubuntu 24.04 only have the latter.
+    if apt-cache show nm-connection-editor >/dev/null 2>&1; then
+        pkgs+=(nm-connection-editor)
+    else
+        pkgs+=(network-manager-gnome)
+    fi
+    # Both depend on "policykit-1-gnome | polkit-1-auth-agent". Kali dropped
+    # policykit-1-gnome and apt then picks cinnamon (with LightDM) as the agent:
+    # install mate-polkit first (the laptop profile starts it).
+    local agent=policykit-1-gnome
+    apt_has "$agent" || agent=mate-polkit
+    [ "$PROFILE" = laptop ] && pkgs=("${pkgs[@]/#policykit-1-gnome/$agent}")
+    # libnotify4 recommends a notification-daemon. If nothing provides it, apt picks
+    # a whole desktop (Cinnamon + LightDM, or GNOME Shell + GDM), and apt 3 keeps
+    # re-satisfying that recommendation on any later install or purge. dunst (400 kB)
+    # provides it for good; it is blocked below so aylur-shell stays the server.
+    run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        dunst libnotify-bin libnotify4 "$agent"
+    run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "${pkgs[@]}"
+    # Super+g opens x-www-browser. Firefox ESR only if there is no browser yet,
+    # apart from the main list: a missing package would make the whole install fail.
+    if ! have x-www-browser; then
+        run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y firefox-esr \
+            || warn "firefox-esr not available; install a browser for Super+g"
+    fi
+    if [ "$PROFILE" = laptop ]; then
+        warn "asusctl is not packaged for Kali: Fn+F4/F5 (kbd-light, rog-profile) need it"
+    fi
+}
+
+# dunst is installed only to satisfy apt (see above): never let D-Bus start it,
+# or it would take org.freedesktop.Notifications away from aylur-shell.
+block_dunst() {
+    have dunst || [ "$DRY_RUN" -eq 1 ] || return 0
+    info "Blocking dunst (aylur-shell is the notification server)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run systemctl --user mask dunst.service
+    elif ! systemctl --user mask dunst.service >/dev/null 2>&1; then
+        run mkdir -p "$CONFIG_DIR/systemd/user"
+        run ln -sf /dev/null "$CONFIG_DIR/systemd/user/dunst.service"
+    fi
+    write_file "$HOME/.local/share/dbus-1/services/org.knopwob.dunst.service" \
+        "$(printf '[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=/bin/false')"
+}
+
+# ------------------------------------------------------------ packages: Arch
+PACMAN_PACKAGES=(
+    # X11
+    xorg-server xorg-xinit xorg-xauth xorg-xrdb xorg-xrandr xorg-xsetroot xorg-xinput
+    xorg-xset xorg-xrefresh
+    # desktop
+    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify xdg-utils imagemagick
+    xcolor polkit-gnome adwaita-icon-theme hicolor-icon-theme ttf-dejavu
+    ttf-ubuntu-nerd ttf-mononoki-nerd ttf-jetbrains-mono-nerd ttf-hack-nerd
+    # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
+    pipewire wireplumber pipewire-pulse pavucontrol playerctl
+    networkmanager nm-connection-editor iw
+    # build tools; aylur-shell links libxkbcommon, libpulse is dlopen'ed
+    git curl base-devel pkgconf libxkbcommon libpulse
+)
+PACMAN_LAPTOP=(xss-lock brightnessctl asusctl python)
+# theme-mono (both profiles), see APT_THEME.
+PACMAN_THEME=(xsettingsd adw-gtk-theme lsd dconf gsettings-desktop-schemas
+    xdg-desktop-portal xdg-desktop-portal-gtk)
+
+install_pacman() {
+    local pkgs=("${PACMAN_PACKAGES[@]}" "${PACMAN_THEME[@]}")
+    [ "$PROFILE" = laptop ] && pkgs+=("${PACMAN_LAPTOP[@]}")
+    [ "$PROFILE" = vm ] && pkgs+=(papirus-icon-theme)
+    # rust and rustup conflict: keep whichever provides cargo already.
+    if have rustup; then
+        :
+    elif ! have cargo; then
+        pkgs+=(rust)
+    fi
+    case "$VIRT" in
+        oracle) pkgs+=(virtualbox-guest-utils) ;;
+        vmware) pkgs+=(open-vm-tools gtkmm3) ;;
+    esac
+    info "Installing packages with pacman"
+    # -S, not -Syu: no full system upgrade behind your back.
+    run sudo pacman -S --needed --noconfirm "${pkgs[@]}"
+}
+
+# ------------------------------------------------------------ rust
+setup_rust() {
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if [ "$DISTRO" = arch ]; then
+        if have rustup; then
+            run rustup default stable
+        elif ! have cargo && [ "$DRY_RUN" -eq 0 ]; then
+            die "cargo not found: install rust (pacman -S rust) or drop --no-packages"
+        fi
+        return
+    fi
+    # Kali: rustup (Kali's rustc lags behind what the crates need).
+    if ! have rustup; then
+        info "Installing Rust with rustup"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            run sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path"
+        else
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+                | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+        fi
+    else
+        info "Updating Rust toolchain"
+        run rustup update stable --no-self-update
+    fi
+    if [ -f "$HOME/.cargo/env" ]; then
+        # shellcheck source=/dev/null
+        . "$HOME/.cargo/env"
+    fi
+    run rustup default stable
+}
+
+# ------------------------------------------------------------ aylur-shell, xcolor
+install_shell() {
+    info "Building aylur-shell"
+    run cargo build --release --locked --manifest-path "$REPO/shell/Cargo.toml"
+    local built="$REPO/shell/target/release/aylur-shell"
+    if [ "$DRY_RUN" -eq 0 ] && cmp -s "$built" "$BIN_DIR/aylur-shell"; then
+        info "$BIN_DIR/aylur-shell already up to date"
+    else
+        # Install next to it and rename: works while the old binary is running.
+        run sudo install -m 755 "$built" "$BIN_DIR/.aylur-shell.new"
+        run sudo mv -f "$BIN_DIR/.aylur-shell.new" "$BIN_DIR/aylur-shell"
+        if pgrep -x aylur-shell >/dev/null; then
+            info "aylur-shell is running: restart it to use the new build (Ctrl+Shift+R / Super+Ctrl+Alt+B)"
+        fi
+    fi
+    # eww and bar-daemon from older versions of this repo
+    if [ -e "$BIN_DIR/eww" ] || [ -e "$BIN_DIR/bar-daemon" ]; then
+        info "Removing eww and bar-daemon (replaced by aylur-shell)"
+        run pkill -x eww || true
+        run pkill -x bar-daemon || true
+        run sudo rm -f "$BIN_DIR/eww" "$BIN_DIR/bar-daemon"
+    fi
+}
+
+install_xcolor() {
+    if have xcolor; then
+        info "xcolor already installed"
+        return
+    fi
+    if [ "$DISTRO" = arch ] && [ "$DO_PACKAGES" -eq 1 ]; then
+        return # installed with pacman
+    fi
+    info "Building xcolor (color picker)"
+    run cargo install --locked xcolor --root "$SRC_DIR/xcolor"
+    run sudo install -m 755 "$SRC_DIR/xcolor/bin/xcolor" "$BIN_DIR/xcolor"
+}
+
+# ------------------------------------------------------------ fonts (Kali)
+install_font() { # <zip name> <fc family>
+    local dir="$FONT_DIR/$1NerdFont" tmp
+    # .version records what this script installed, so bumping
+    # NERD_FONTS_VERSION also updates existing installs.
+    if [ "$(cat "$dir/.version" 2>/dev/null)" = "$NERD_FONTS_VERSION" ]; then
+        info "Font '$2' $NERD_FONTS_VERSION already installed"
+        return
+    fi
+    if [ ! -d "$dir" ] && fc-list : family 2>/dev/null | grep -qi "^$2"; then
+        info "Font '$2' already installed elsewhere; leaving it as is"
+        return
+    fi
+    info "Installing font '$2' $NERD_FONTS_VERSION"
+    local url="https://github.com/ryanoasis/nerd-fonts/releases/download/$NERD_FONTS_VERSION/$1.zip"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run curl -fsSL -o "/tmp/$1.zip" "$url"
+        run unzip -oq "/tmp/$1.zip" '*.ttf' -d "$dir"
+        return
+    fi
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/$1.zip" "$url"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    unzip -oq "$tmp/$1.zip" '*.ttf' -d "$dir"
+    echo "$NERD_FONTS_VERSION" > "$dir/.version"
+    rm -rf "$tmp"
+}
+
+# Phosphor Bold: the line icons of the vertical bar (Ambxst's icon font), in
+# the weight that matches the bar's bold text. Pinned to the
+# phosphor-icons/web v2.1.1 file and its sha256.
+PHOSPHOR_URL="https://raw.githubusercontent.com/phosphor-icons/web/v2.1.1/src/bold/Phosphor-Bold.ttf"
+PHOSPHOR_SHA256="10a0a1cb4f8156a420f9f84cf34c4e9871e58ed2ddea1f6a8079ad07243a7fb2"
+install_phosphor() {
+    if fc-list : family 2>/dev/null | grep -qx "Phosphor-Bold"; then
+        info "Font 'Phosphor-Bold' already installed"
+        return
+    fi
+    info "Installing font 'Phosphor-Bold' (icons)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run curl -fsSL -o "$FONT_DIR/Phosphor-Bold.ttf" "$PHOSPHOR_URL"
+        return
+    fi
+    local tmp
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/Phosphor-Bold.ttf" "$PHOSPHOR_URL"
+    if [ "$(sha256sum "$tmp/Phosphor-Bold.ttf" | cut -d' ' -f1)" != "$PHOSPHOR_SHA256" ]; then
+        rm -rf "$tmp"
+        die "Phosphor-Bold.ttf: sha256 does not match"
+    fi
+    install -m 644 "$tmp/Phosphor-Bold.ttf" "$FONT_DIR/Phosphor-Bold.ttf"
+    rm -rf "$tmp"
+}
+
+install_fonts() {
+    run mkdir -p "$FONT_DIR"
+    install_phosphor
+    install_font Ubuntu "Ubuntu Nerd Font"
+    install_font Mononoki "Mononoki Nerd Font"
+    install_font Hack "Hack Nerd Font" # i3/scripts/take_edit_copy.sh
+    run fc-cache -f "$FONT_DIR"
+}
+
+# ------------------------------------------------------------ themes (theme-mono)
+# First directory holding the icon/GTK theme <name>, as GTK searches them.
+find_theme() { # <icons|themes> <name>
+    local d
+    for d in "$HOME/.$1" "${XDG_DATA_HOME:-$HOME/.local/share}/$1" /usr/local/share/"$1" /usr/share/"$1"; do
+        if [ -d "$d/$2" ]; then
+            echo "$d/$2"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# <owner/repo> <key>: every value of "<key>" in the latest release (no jq).
+github_latest() {
+    curl -fsSL "https://api.github.com/repos/$1/releases/latest" \
+        | sed -n "s/.*\"$2\": *\"\([^\"]*\)\".*/\1/p"
+}
+
+# Base of nosfeik-dark and nosfeik-light, which import
+# /usr/share/themes/adw-gtk3{-dark,}. Packaged on Arch (adw-gtk-theme); on
+# Kali, if apt has no package, from the upstream release.
+install_adw_gtk3() {
+    if [ -d /usr/share/themes/adw-gtk3 ] && [ -d /usr/share/themes/adw-gtk3-dark ]; then
+        info "GTK theme adw-gtk3 found in /usr/share/themes"
+        return
+    fi
+    info "Installing the GTK theme adw-gtk3 from GitHub (lassekongo83/adw-gtk3)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run curl -fsSL -o /tmp/adw-gtk3.tar.xz "<latest adw-gtk3*.tar.xz>"
+        run sudo cp -r adw-gtk3 adw-gtk3-dark /usr/share/themes/
+        return
+    fi
+    local url tmp light dark
+    url="$( (github_latest lassekongo83/adw-gtk3 browser_download_url || true) | grep '\.tar\.xz$' | head -n 1 || true)"
+    if [ -z "$url" ]; then
+        warn "Could not find the adw-gtk3 release: GTK3 apps keep their default theme"
+        return
+    fi
+    tmp="$(mktemp -d)"
+    if curl -fsSL -o "$tmp/adw-gtk3.tar.xz" "$url" && tar -xJf "$tmp/adw-gtk3.tar.xz" -C "$tmp"; then
+        light="$(find "$tmp" -maxdepth 2 -type d -name adw-gtk3 | head -n 1)"
+        dark="$(find "$tmp" -maxdepth 2 -type d -name adw-gtk3-dark | head -n 1)"
+        if [ -n "$light" ] && [ -n "$dark" ]; then
+            sudo rm -rf /usr/share/themes/adw-gtk3 /usr/share/themes/adw-gtk3-dark
+            sudo cp -r "$light" "$dark" /usr/share/themes/
+        else
+            warn "adw-gtk3 and adw-gtk3-dark not found in $url"
+        fi
+    else
+        warn "Could not download adw-gtk3 from $url"
+    fi
+    rm -rf "$tmp"
+}
+
+# nosfeik-grey takes its folders from kora-pgrey (bikass/kora). Not packaged
+# in Kali or Arch: download it if no theme directory has it.
+KORA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/kora-pgrey"
+install_kora_pgrey() {
+    local found
+    if found="$(find_theme icons kora-pgrey)"; then
+        info "Icon theme kora-pgrey found in $found"
+        return
+    fi
+    info "Installing the icon theme kora-pgrey from GitHub (bikass/kora)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run curl -fsSL -o /tmp/kora.tar.gz "<latest bikass/kora tarball>"
+        run tar -xzf /tmp/kora.tar.gz --wildcards '*/kora-pgrey/*'
+        run mv kora-pgrey "$KORA_DIR"
+        return
+    fi
+    local url tmp src
+    url="$( (github_latest bikass/kora tarball_url || true) | head -n 1)"
+    if [ -z "$url" ]; then
+        warn "Could not find the kora release: nosfeik-grey uses the folders of the themes it inherits"
+        return
+    fi
+    tmp="$(mktemp -d)"
+    if curl -fsSL -o "$tmp/kora.tar.gz" "$url" \
+        && tar -xzf "$tmp/kora.tar.gz" -C "$tmp" --wildcards '*/kora-pgrey/*'; then
+        src="$(find "$tmp" -mindepth 2 -maxdepth 2 -type d -name kora-pgrey | head -n 1)"
+        if [ -n "$src" ]; then
+            mkdir -p "$(dirname "$KORA_DIR")"
+            rm -rf "$KORA_DIR"
+            mv "$src" "$KORA_DIR"
+        else
+            warn "kora-pgrey not found in $url"
+        fi
+    else
+        warn "Could not download kora from $url"
+    fi
+    rm -rf "$tmp"
+}
+
+# ~/.local/share/icons/nosfeik-grey is a real directory: index.theme from the
+# repo and the Places folders linked to wherever kora-pgrey is installed.
+link_nosfeik_icons() {
+    local dst="${XDG_DATA_HOME:-$HOME/.local/share}/icons/nosfeik-grey" kora sub
+    real_dir "$dst"
+    link "$COMMON_DIR/icons/nosfeik-grey/index.theme" "$dst/index.theme"
+    if ! kora="$(find_theme icons kora-pgrey)"; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            info "(dry run: would link $dst/places/scalable{,@2} to $KORA_DIR/places once downloaded)"
+        else
+            warn "kora-pgrey is not installed: nosfeik-grey uses the folders of the themes it inherits"
+        fi
+        return
+    fi
+    for sub in scalable scalable@2; do
+        if [ -d "$kora/places/$sub" ]; then
+            link "$kora/places/$sub" "$dst/places/$sub"
+        fi
+    done
+}
+
+# ------------------------------------------------------------ configs
+link_configs() {
+    info "Linking configs (backups go to $BACKUP_DIR)"
+    link "$REPO/i3" "$CONFIG_DIR/i3"
+    # Only eww/assets is left from the eww config: aylur-shell reads it from
+    # ~/.config/eww/assets and writes the launcher thumbnail there.
+    link "$REPO/eww" "$CONFIG_DIR/eww"
+
+    real_dir "$CONFIG_DIR/i3-local"
+    link "$PROFILE_DIR/i3.conf" "$CONFIG_DIR/i3-local/profile.conf"
+    link "$PROFILE_DIR/bin" "$CONFIG_DIR/i3-local/bin"
+    # Bar palette in kitty, zsh, lsd and GTK, following the bar's light/dark
+    # mode (X11 session only; profiles/common, both profiles).
+    link "$COMMON_DIR/bin/theme-mono" "$CONFIG_DIR/i3-local/theme-mono"
+    # aylur-shell runs ~/.config/aylur-shell/on-theme when its theme changes.
+    real_dir "$CONFIG_DIR/aylur-shell"
+    link "$COMMON_DIR/bin/theme-mono" "$CONFIG_DIR/aylur-shell/on-theme"
+    link "$COMMON_DIR/kitty" "$CONFIG_DIR/i3-local/kitty"
+    # shellcheck disable=SC2016 # expanded by the login shell, not here
+    local line='[ -d "$HOME/.config/i3-local/kitty" ] && export KITTY_CONFIG_DIRECTORY="$HOME/.config/i3-local/kitty"'
+    if ! grep -qF 'KITTY_CONFIG_DIRECTORY' "$HOME/.xprofile" 2>/dev/null; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            dry
+            printf 'append to %s: %s\n' "$HOME/.xprofile" "$line"
+        else
+            echo "$line" >>"$HOME/.xprofile"
+        fi
+    fi
+    link "$COMMON_DIR/shell" "$CONFIG_DIR/i3-local/shell"
+    # shellcheck disable=SC2016 # expanded by zsh, not here
+    local zl='[[ $XDG_SESSION_TYPE == x11 && -f ~/.config/i3-local/shell/mono.zsh ]] && source ~/.config/i3-local/shell/mono.zsh'
+    if [ -f "$HOME/.zshrc" ] && ! grep -qF 'i3-local/shell/mono.zsh' "$HOME/.zshrc"; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            dry
+            printf 'append to %s: %s\n' "$HOME/.zshrc" "$zl"
+        else
+            printf '\n%s\n' "$zl" >>"$HOME/.zshrc"
+        fi
+    fi
+    real_dir "$HOME/.local/share/themes"
+    local gtheme
+    for gtheme in "$COMMON_DIR"/themes/*/; do
+        link "${gtheme%/}" "$HOME/.local/share/themes/$(basename "$gtheme")"
+    done
+    real_dir "$HOME/.local/share/icons"
+    link_nosfeik_icons
+    # lsd only reads colors.yaml (written by theme-mono) with theme: custom.
+    local lsdc="$CONFIG_DIR/lsd/config.yaml"
+    if [ ! -e "$lsdc" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            dry
+            printf 'write %s: color.theme: custom\n' "$lsdc"
+        else
+            mkdir -p "$(dirname "$lsdc")"
+            printf '# Written by install.sh: colors.yaml comes from theme-mono.\ncolor:\n  theme: custom\n' >"$lsdc"
+        fi
+    elif ! grep -qE '^[[:space:]]+theme:[[:space:]]*custom' "$lsdc"; then
+        warn "$lsdc does not set color.theme: custom; lsd ignores the bar colors"
+    fi
+    # Template for theme-mono's xsettingsd.conf (DPI, cursor and fonts per profile).
+    real_dir "$CONFIG_DIR/xsettingsd"
+    link "$PROFILE_DIR/xsettingsd.conf" "$CONFIG_DIR/xsettingsd/xsettingsd.conf"
+    # Per-machine files from before the profiles; with them the binds load twice.
+    local old
+    for old in laptop.conf vm.conf; do
+        if [ -e "$CONFIG_DIR/i3-local/$old" ] || [ -L "$CONFIG_DIR/i3-local/$old" ]; then
+            backup "$CONFIG_DIR/i3-local/$old"
+        fi
+    done
+
+    # Older installs linked ~/.config/picom to the repo's picom/ (now removed).
+    real_dir "$CONFIG_DIR/picom"
+    link "$PROFILE_DIR/picom.conf" "$CONFIG_DIR/picom/picom.conf"
+    link "$PROFILE_DIR/Xresources" "$HOME/.Xresources"
+}
+
+# ------------------------------------------------------------ wallpaper
+# ~/.config/wallpapers holds the images shown by the wallpaper picker;
+# ~/.config/wallpaper is a symlink to the selected one (feh reads it).
+setup_wallpapers() {
+    local wall_dir="$CONFIG_DIR/wallpapers" wallpaper="$CONFIG_DIR/wallpaper" f src first
+    if [ -d "$wallpaper" ] && [ ! -L "$wallpaper" ] && [ ! -e "$wall_dir" ]; then
+        info "Moving the folder $wallpaper to $wall_dir"
+        run mv "$wallpaper" "$wall_dir"
+    fi
+    if [ -z "$(find "$wall_dir" -maxdepth 1 -type f 2>/dev/null | head -n 1)" ]; then
+        info "Copying Aylur's wallpapers to $wall_dir"
+        run mkdir -p "$wall_dir"
+        for f in "$REPO"/eww/assets/wallpapers/*; do
+            run cp "$f" "$wall_dir/aylur-$(basename "$f")"
+        done
+    fi
+    if [ ! -e "$wallpaper" ] && [ ! -L "$wallpaper" ]; then
+        first="$wall_dir/aylur-7.jpeg"
+        if [ ! -e "$first" ] && [ "$DRY_RUN" -eq 0 ]; then
+            first="$(find "$wall_dir" -maxdepth 1 -type f | sort | head -n 1)"
+        fi
+        info "Selecting $first as wallpaper"
+        run ln -s "$first" "$wallpaper"
+    fi
+    if [ -d "$wallpaper" ] && [ ! -L "$wallpaper" ]; then
+        warn "$wallpaper is a folder; move its images to $wall_dir to use the picker"
+        src="$(find "$wallpaper" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) | sort | head -n 1)"
+    else
+        src="$wallpaper"
+    fi
+    # The launcher's search box uses assets/wallpaper.png as background. A small
+    # copy is enough; aylur-shell regenerates it when the picker changes the wallpaper.
+    local thumb="$REPO/eww/assets/wallpaper.png" im=convert
+    have magick && im=magick
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run "$im" -quiet "${src}[0]" -resize '640x>' "png:$thumb"
+    elif [ -z "$src" ] || ! "$im" -quiet "${src}[0]" -resize '640x>' "png:$thumb"; then
+        warn "Could not read $wallpaper; using Aylur's wallpaper for the launcher"
+        "$im" -quiet "$REPO/eww/assets/wallpapers/7.jpeg" -resize '640x>' "png:$thumb"
+    fi
+}
+
+# ------------------------------------------------------------ VM guest tools
+setup_vm_guest() {
+    case "$VIRT" in
+        oracle)
+            # Debian/Kali's virtualbox-guest-x11 has no VBoxClient-all: its
+            # Xsession.d script (98vboxadd-xclient) starts the VBoxClient services.
+            if have VBoxClient-all || have VBoxClient; then
+                info "VirtualBox guest utilities found ($(have VBoxClient-all && echo VBoxClient-all || echo VBoxClient))"
+            elif [ "$DISTRO" = kali ] && [ "$DO_PACKAGES" -eq 1 ]; then
+                info "VirtualBox detected: installing guest utilities (VBoxClient)"
+                run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y virtualbox-guest-x11 \
+                    || warn "virtualbox-guest-x11 not available; install the Guest Additions from the VirtualBox menu"
+            elif [ "$DISTRO" = arch ] && [ "$DO_PACKAGES" -eq 1 ]; then
+                : # virtualbox-guest-utils was installed with pacman
+            else
+                warn "VBoxClient-all not found: install the VirtualBox Guest Additions (clipboard, resize)"
+            fi
+            if [ "$DISTRO" = arch ] && { have VBoxClient-all || have VBoxClient || [ "$DO_PACKAGES" -eq 1 ]; }; then
+                run sudo systemctl enable --now vboxservice.service
+            fi
+            info "Resize follows the VM window with $CONFIG_DIR/i3-local/bin/vbox-autofit (started by the profile)"
+            ;;
+        vmware)
+            if [ "$DISTRO" = kali ] && [ "$DO_PACKAGES" -eq 1 ]; then
+                info "VMware detected: installing open-vm-tools-desktop"
+                run sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y open-vm-tools-desktop
+            elif [ "$DISTRO" = arch ] && { have vmware-user-suid-wrapper || [ "$DO_PACKAGES" -eq 1 ]; }; then
+                run sudo systemctl enable --now vmtoolsd.service
+            fi
+            have vmware-user-suid-wrapper || [ "$DO_PACKAGES" -eq 1 ] \
+                || warn "vmware-user-suid-wrapper not found: install open-vm-tools for resize and clipboard"
+            # vmware-user resizes the screen to the VM window and shares the
+            # clipboard; the profile is loaded with every *.conf in i3-local.
+            write_file "$CONFIG_DIR/i3-local/vmware.conf" \
+"# Written by install.sh: VMware guest (resize to the window, clipboard).
+exec --no-startup-id vmware-user-suid-wrapper"
+            ;;
+        none|"")
+            warn "No hypervisor detected: the vm profile expects VirtualBox (VBoxClient-all, output Virtual-1)"
+            ;;
+        *)
+            warn "Hypervisor '$VIRT' is not handled: the vm profile expects VirtualBox; set up resize by hand"
+            ;;
+    esac
+}
+
+# ------------------------------------------------------------ laptop: hybrid GPU
+setup_laptop_gpu() {
+    # Containers can expose the host's PCI devices without running systemd.
+    if [ "$DRY_RUN" -eq 0 ] && [ ! -d /run/systemd/system ]; then
+        info "No running systemd: skipping the GPU guard"
+        return
+    fi
+    if ! hybrid_amd_nvidia; then
+        info "No AMD iGPU + NVIDIA dGPU pair: skipping the GPU guard"
+        return
+    fi
+    # gpu-primary-guard runs at every boot before the display manager and
+    # writes $XORG_GPU_CONF only when the panel is wired to the AMD GPU (MUX
+    # hybrid). Switching the MUX later therefore never leaves the panel black.
+    local src="$REPO/profiles/laptop/system"
+    if panel_on_amd; then
+        info "Internal panel on the AMD GPU: Xorg will run on it"
+    else
+        info "Internal panel on the NVIDIA GPU (MUX in dGPU mode): Xorg stays on NVIDIA until the MUX is hybrid"
+    fi
+    if ! ask "Install gpu-primary-guard (boot service that picks Xorg's primary GPU)?" y; then
+        info "Skipped gpu-primary-guard"
+        return
+    fi
+    run sudo install -m 755 "$src/gpu-primary-guard" /usr/local/bin/gpu-primary-guard
+    run sudo install -m 644 "$src/gpu-primary-guard.service" /etc/systemd/system/gpu-primary-guard.service
+    run sudo systemctl daemon-reload
+    run sudo systemctl enable gpu-primary-guard.service
+    run sudo /usr/local/bin/gpu-primary-guard
+    # Let the kernel runtime-suspend the RTX if the driver allows it. With
+    # nvidia-open 620 on the GA605KP it reports runtime D3 as unsupported, so
+    # in practice the idle dGPU sits in P8 (~3.6 W) instead of P2 (~12 W).
+    run sudo install -m 644 "$src/80-nvidia-pm.rules" /etc/udev/rules.d/80-nvidia-pm.rules
+}
+
+# ------------------------------------------------------------ login manager
+# The session file the display manager lists; i3-wm ships it, but make sure.
+ensure_i3_session() {
+    if [ -e /usr/share/xsessions/i3.desktop ]; then
+        info "/usr/share/xsessions/i3.desktop present"
+        return
+    fi
+    write_file /usr/share/xsessions/i3.desktop "[Desktop Entry]
+Name=i3
+Comment=improved dynamic tiling window manager
+Exec=i3
+TryExec=i3
+Type=Application
+X-LightDM-DesktopName=i3
+DesktopNames=i3
+Keywords=tiling;wm;windowmanager;window;manager;" sudo
+}
+
+check_display_manager() {
+    local dm=""
+    if [ -L /etc/systemd/system/display-manager.service ]; then
+        dm="$(basename "$(readlink /etc/systemd/system/display-manager.service)" .service)"
+    fi
+    if [ -z "$dm" ] && systemctl list-units --all 'ly@*' 2>/dev/null | grep -q 'ly@'; then
+        dm=ly
+    fi
+    ensure_i3_session
+    if [ -n "$dm" ]; then
+        info "Display manager: $dm (kept). Pick the i3 session there."
+    else
+        warn "No display manager enabled: log in on a tty and run 'startx /usr/bin/i3' (or enable gdm/sddm/lightdm/ly)"
+    fi
+}
+
+install_ly() {
+    local zig_env="$SRC_DIR/zig-$ZIG_VERSION" ly_src="$SRC_DIR/ly" ly_stage="$SRC_DIR/ly-stage" f dm
+    if [ ! -x "$zig_env/bin/python" ] || ! "$zig_env/bin/python" -m ziglang version 2>/dev/null | grep -qx "$ZIG_VERSION"; then
+        info "Installing Zig $ZIG_VERSION (official build, from PyPI)"
+        run rm -rf "$zig_env"
+        run python3 -m venv "$zig_env"
+        run "$zig_env/bin/pip" install --quiet "ziglang==$ZIG_VERSION"
+    fi
+    if [ ! -d "$ly_src/.git" ]; then
+        info "Cloning ly $LY_VERSION"
+        run git clone --quiet --depth 1 --branch "$LY_VERSION" https://github.com/fairyglade/ly "$ly_src"
+    fi
+    run rm -rf "$ly_stage"
+    info "Building ly $LY_VERSION"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run "$zig_env/bin/python" -m ziglang build installexe -Dinit_system=systemd -Ddest_directory="$ly_stage"
+    else
+        (cd "$ly_src" && "$zig_env/bin/python" -m ziglang build installexe \
+            -Dinit_system=systemd -Ddest_directory="$ly_stage")
+    fi
+    info "Installing ly"
+    run sudo install -m 755 "$ly_stage/usr/bin/ly" /usr/bin/ly
+    run sudo install -m 644 "$ly_stage/usr/lib/systemd/system/ly@.service" /usr/lib/systemd/system/ly@.service
+    run sudo install -d /etc/ly
+    run sudo cp -r "$ly_stage/etc/ly/lang" "$ly_stage/etc/ly/setup.sh" "$ly_stage/etc/ly/config.ini.example" /etc/ly/
+    [ -e /etc/ly/custom-sessions ] || run sudo cp -r "$ly_stage/etc/ly/custom-sessions" /etc/ly/
+    for f in ly ly-autologin; do
+        [ -e "/etc/pam.d/$f" ] || run sudo install -m 644 "$ly_stage/etc/pam.d/$f" "/etc/pam.d/$f"
+    done
+    if [ ! -e /etc/ly/config.ini ]; then
+        # first install: ly in Spanish with Aylur's colors (blue border)
+        if [ "$DRY_RUN" -eq 1 ]; then
+            dry
+            printf 'write /etc/ly/config.ini from %s (lang = es, Aylur colors)\n' "$ly_stage/etc/ly/config.ini"
+        else
+            sed -e 's/^lang = .*/lang = es/' \
+                -e 's/^border_fg = .*/border_fg = 0x0051A4E7/' \
+                -e 's/^bg = .*/bg = 0x00171717/' \
+                "$ly_stage/etc/ly/config.ini" | sudo tee /etc/ly/config.ini >/dev/null
+        fi
+    fi
+    # one login manager only: ly owns tty$LY_TTY
+    for dm in lightdm gdm3 gdm sddm lxdm xdm; do
+        if systemctl is-enabled --quiet "$dm.service" 2>/dev/null; then
+            info "Disabling $dm (replaced by ly)"
+            run sudo systemctl disable "$dm.service"
+        fi
+    done
+    # Some DMs (gdm3) are only reachable through this alias, and it can be left
+    # pointing at a removed unit: ly is enabled per tty, so drop it.
+    if [ -L /etc/systemd/system/display-manager.service ]; then
+        info "Removing $(readlink /etc/systemd/system/display-manager.service) as display manager"
+        run sudo rm -f /etc/systemd/system/display-manager.service
+    fi
+    run sudo systemctl daemon-reload
+    run sudo systemctl disable "getty@tty$LY_TTY.service" || true
+    run sudo systemctl enable "ly@tty$LY_TTY.service"
+    run sudo systemctl set-default graphical.target
+}
+
+# ------------------------------------------------------------ main
+if [ "$DO_PACKAGES" -eq 1 ]; then
+    case "$DISTRO" in
+        kali) install_apt ;;
+        arch) install_pacman ;;
+    esac
+else
+    info "Skipping packages (--no-packages)"
+fi
+[ "$DISTRO" = kali ] && block_dunst
+
+setup_rust
+install_shell
+install_xcolor
+if [ "$DISTRO" = kali ]; then
+    install_fonts
+else
+    # Arch: the Nerd Fonts come from pacman; Phosphor is only in the AUR.
+    run mkdir -p "$FONT_DIR"
+    install_phosphor
+    run fc-cache -f "$FONT_DIR"
+fi
+install_adw_gtk3
+install_kora_pgrey
+
+link_configs
+setup_wallpapers
+
+case "$PROFILE" in
+    vm) setup_vm_guest ;;
+    laptop) setup_laptop_gpu ;;
+esac
+
+if [ "$DISTRO" = kali ] && [ "$DO_LY" -eq 1 ]; then
+    install_ly
+else
+    check_display_manager
+fi
+
+if [ "$DISTRO" = arch ] && ! systemctl is-active --quiet NetworkManager.service 2>/dev/null; then
+    warn "NetworkManager is not running: the bar's network menu needs it (sudo systemctl enable --now NetworkManager)"
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then info "Done (dry run: nothing was changed)."; else info "Done."; fi
+[ -d "$BACKUP_DIR" ] && info "Replaced files were backed up to $BACKUP_DIR"
+cat <<EOF
+
+Next steps
+  1. Log out (or reboot) and pick the "i3" session in the login manager.
+  2. Bar position: edit 'set \$bar_position' in $CONFIG_DIR/i3/config (left|top)
+     or toggle it with Super+Shift+B.
+  3. Wallpapers: add images to $CONFIG_DIR/wallpapers and pick one with Super+comma.
+  4. Memory check: ps -o rss,cmd -C aylur-shell
+EOF

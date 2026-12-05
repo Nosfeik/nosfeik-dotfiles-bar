@@ -1,0 +1,4 @@
+/* GTK3 en la sesión i3. theme-mono lo copia a ~/.config/gtk-3.0/gtk.css para
+   tapar el de Ambxst (Hyprland). Va vacío: GTK3 lee este archivo una sola vez,
+   así que los colores de cada modo viven en los temas nosfeik-light y
+   nosfeik-dark, que xsettingsd cambia en vivo. */

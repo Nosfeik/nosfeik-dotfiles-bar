@@ -1,0 +1,23 @@
+[Icon Theme]
+Name=Nosfeik Grey
+Comment=Carpetas grises de kora-pgrey sobre WhiteSur-dark (sesión i3)
+# GTK salta los temas heredados que no están instalados: sin WhiteSur-dark
+# (Kali) usa Papirus-Dark, y si tampoco está, Adwaita. Las carpetas
+# (places/scalable*) las enlaza install.sh a kora-pgrey.
+Inherits=WhiteSur-dark,Papirus-Dark,Adwaita,hicolor
+Directories=places/scalable,places/scalable@2
+
+[places/scalable]
+Context=Places
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+
+[places/scalable@2]
+Context=Places
+Size=16
+Scale=2
+MinSize=8
+MaxSize=512
+Type=Scalable

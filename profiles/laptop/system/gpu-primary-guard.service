@@ -1,0 +1,11 @@
+[Unit]
+Description=Pick Xorg's primary GPU from the ASUS MUX wiring
+After=systemd-modules-load.service systemd-udevd.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gpu-primary-guard
+
+[Install]
+WantedBy=graphical.target

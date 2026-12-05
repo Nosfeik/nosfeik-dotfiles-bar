@@ -1,0 +1,72 @@
+/* GTK4/libadwaita en la sesión i3. theme-mono lo copia a ~/.config/gtk-4.0/gtk.css.
+   Los dos modos van aquí: libadwaita sigue color-scheme (gsettings, vía portal)
+   y aplica el bloque que toca en vivo, sin reabrir las apps.
+   Claro: colores del blog con acento #1d4ed8. Oscuro: grises de aylur-shell. */
+:root {
+  --accent-bg-color: #1d4ed8;
+  --accent-fg-color: #fdfdfd;
+  --accent-color: #1d4ed8;
+  --window-bg-color: #fdfdfd;
+  --window-fg-color: #1f1f1f;
+  --view-bg-color: #fdfdfd;
+  --view-fg-color: #1f1f1f;
+  --headerbar-bg-color: #f5f5f5;
+  --headerbar-fg-color: #1f1f1f;
+  --headerbar-backdrop-color: #fdfdfd;
+  --sidebar-bg-color: #f5f5f5;
+  --sidebar-fg-color: #1f1f1f;
+  --sidebar-backdrop-color: #f9f9f9;
+  --secondary-sidebar-bg-color: #f9f9f9;
+  --secondary-sidebar-fg-color: #1f1f1f;
+  --card-bg-color: #f3f3f3;
+  --card-fg-color: #1f1f1f;
+  --dialog-bg-color: #ffffff;
+  --dialog-fg-color: #1f1f1f;
+  --popover-bg-color: #ffffff;
+  --popover-fg-color: #1f1f1f;
+  --destructive-bg-color: #c01c28;
+  --destructive-color: #c01c28;
+  --success-color: #1f8a54;
+  --warning-color: #946300;
+  --error-color: #c01c28;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-bg-color: #d4d4d4;
+    --accent-fg-color: #171717;
+    --accent-color: #d4d4d4;
+    --window-bg-color: #171717;
+    --window-fg-color: #eeeeee;
+    --view-bg-color: #171717;
+    --view-fg-color: #eeeeee;
+    --headerbar-bg-color: #1c1c1c;
+    --headerbar-fg-color: #eeeeee;
+    --headerbar-backdrop-color: #171717;
+    --sidebar-bg-color: #1c1c1c;
+    --sidebar-fg-color: #eeeeee;
+    --sidebar-backdrop-color: #1a1a1a;
+    --secondary-sidebar-bg-color: #1a1a1a;
+    --secondary-sidebar-fg-color: #eeeeee;
+    --card-bg-color: #1f1f1f;
+    --card-fg-color: #eeeeee;
+    --dialog-bg-color: #1f1f1f;
+    --dialog-fg-color: #eeeeee;
+    --popover-bg-color: #1f1f1f;
+    --popover-fg-color: #eeeeee;
+    --destructive-bg-color: #e67090;
+    --destructive-color: #e67090;
+    --success-color: #43c383;
+    --warning-color: #d8e77b;
+    --error-color: #e67090;
+  }
+}
+
+/* Xft.dpi 154 (escala 1.6) agranda el texto pero no los íconos simbólicos,
+   que se quedan en 16 px: se suben a 26 px (16 × 1.6) para que vayan parejos. */
+window { -gtk-icon-size: 26px; }
+/* Barra lateral (Nautilus y otras con .navigation-sidebar): a 26 px los íconos
+   quedaban del alto del texto y las filas apretadas. 32 px y filas de 48 px se
+   parecen más a como se ve en Hyprland con escala 1.6. */
+.navigation-sidebar image { -gtk-icon-size: 32px; }
+.navigation-sidebar > row { min-height: 48px; }

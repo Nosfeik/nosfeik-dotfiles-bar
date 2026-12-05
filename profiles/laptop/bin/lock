@@ -1,0 +1,31 @@
+#!/bin/sh
+# Bloqueo de pantalla (aylur-shell no tiene lockscreen, va con i3lock).
+#   lock          Super+L
+#   lock --idle   lo llama xss-lock (5 min sin uso, antes de suspender)
+#
+# hypridle.conf: 5 min → bloquear, 10 min → apagar pantalla, 30 min →
+# suspender. Bloquear y apagar la pantalla lo hacen `xset s 300` + xss-lock y
+# `xset dpms 600`. X11 no tiene un tercer temporizador, entonces con --idle
+# suspendo 25 min después de bloquear (300 s + 1500 s = 30 min) si la sesión
+# sigue bloqueada. systemctl suspend respeta los inhibidores de logind.
+suspend_after=1500
+
+# Ya bloqueada (xss-lock también llama antes de suspender): no abrir otro i3lock.
+pgrep -x -u "$(id -u)" i3lock >/dev/null && exit 0
+
+timer=
+if [ "$1" = --idle ]; then
+    # El temporizador no se queda con el fd del sleep lock de xss-lock
+    # (--transfer-sleep-lock), si no logind espera a que se cierre para suspender.
+    (
+        [ -n "$XSS_SLEEP_LOCK_FD" ] && eval "exec $XSS_SLEEP_LOCK_FD<&-"
+        sleep "$suspend_after" && systemctl suspend
+    ) &
+    timer=$!
+fi
+
+# -n: no se va a segundo plano, xss-lock necesita saber cuándo se desbloquea.
+i3lock -n -e -f -c 171717
+
+[ -n "$timer" ] && kill "$timer" 2>/dev/null
+exit 0

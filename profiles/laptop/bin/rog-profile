@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fn+F5 (tecla del ventilador, XF86Launch4): solo enseña el perfil nuevo.
+#
+# En Hyprland el perfil cambiaba más veces que las que apretaba la tecla. Es
+# porque el kernel ya lo cambia solo: asus-wmi registra un platform_profile
+# (/sys/class/platform-profile/*/name = asus-wmi) y con el evento WMI de esa
+# tecla llama a platform_profile_cycle(); además el teclado manda KEY_PROG4 y
+# el bind llamaba `asusctl profile next` otra vez. Aquí no se vuelve a cambiar.
+#
+# Le doy un momento al kernel/asusd para que el perfil nuevo ya se vea, y
+# aylur-shell lo enseña en su OSD (Quiet / Balanced / Performance).
+sleep 0.3
+exec aylur-shell rog osd
