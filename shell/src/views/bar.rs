@@ -375,7 +375,9 @@ impl Bar<'_> {
             gvh(0.0, 0.7 * font)
         };
         let angle = if self.vertical { 90.0 } else { 0.0 };
-        let child = rotated_text(mode, angle).with(|s| {
+        // "passthrough" = a VM has the focus and gets the Super keys.
+        let text = if mode == "passthrough" { "VM" } else { mode };
+        let child = rotated_text(text, angle).with(|s| {
             s.padding = pad;
             s.color = Some(fg());
         });
