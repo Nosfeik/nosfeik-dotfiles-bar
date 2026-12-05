@@ -50,17 +50,35 @@ default_orientation auto
 workspace_layout default
 
 # ---------------------------------------------------------------- rules
-# rules.conf (windowrule = float, ...)
-for_window [class="(?i)rofi"] floating enable
-for_window [class="(?i)gnome-calculator"] floating enable
-for_window [class="(?i)nautilus"] floating enable
-for_window [class="(?i)pavucontrol"] floating enable
-for_window [class="(?i)nm-connection-editor"] floating enable
-for_window [class="(?i)gnome-control-center"] floating enable
-for_window [title="(?i)color picker"] floating enable
-for_window [class="(?i)transmission"] floating enable
 for_window [window_role="pop-up"] floating enable
 for_window [window_type="dialog"] floating enable
+for_window [title="(?i)color picker"] floating enable
+
+# Apps flotantes, centradas, con tamaño en % del monitor.
+for_window [class="(?i)^(elecwhat)$" window_type="normal"] floating enable, resize set 78 ppt 80 ppt, move position center
+for_window [class="(?i)^(org\.telegram\.desktop|telegram-desktop|TelegramDesktop)$" window_type="normal"] floating enable, resize set 78 ppt 80 ppt, move position center
+for_window [class="(?i)^(discord|discord-canary|discord-ptb|cz\.viceverse\.serein|serein)$" window_type="normal"] floating enable, resize set 78 ppt 80 ppt, move position center
+for_window [class="(?i)^(org\.gnome\.Nautilus|nautilus|thunar|org\.kde\.dolphin|dolphin)$" window_type="normal"] floating enable, resize set 70 ppt 72 ppt, move position center
+for_window [class="(?i)^(rog-control-center|RogControlCenter|org\.opengamingcollective\.rog-control-center)$" window_type="normal"] floating enable, resize set 74 ppt 78 ppt, move position center
+for_window [class="(?i)^(org\.gnome\.Settings|gnome-control-center|systemsettings|org\.kde\.systemsettings)$" window_type="normal"] floating enable, resize set 74 ppt 78 ppt, move position center
+for_window [class="(?i)^(pavucontrol|org\.pulseaudio\.pavucontrol|pwvucontrol|com\.saivert\.pwvucontrol)$" window_type="normal"] floating enable, resize set 54 ppt 62 ppt, move position center
+for_window [class="(?i)^(nm-connection-editor|nm-applet)$" window_type="normal"] floating enable, resize set 52 ppt 58 ppt, move position center
+for_window [class="(?i)^(blueman-manager|blueman-adapters|blueberry\.py)$" window_type="normal"] floating enable, resize set 42 ppt 48 ppt, move position center
+for_window [class="(?i)^(transmission-gtk|com\.transmissionbt\.Transmission)$" window_type="normal"] floating enable, resize set 68 ppt 72 ppt, move position center
+for_window [class="(?i)^(org\.gnome\.FileRoller|file-roller|org\.kde\.ark|ark)$" window_type="normal"] floating enable, resize set 62 ppt 68 ppt, move position center
+for_window [class="(?i)^(be\.alexandervanhee\.gradia|gradia)$" window_type="normal"] floating enable, resize set 70 ppt 75 ppt, move position center
+
+# Herramientas chicas y prompts de autenticación: flotantes y centradas, con su tamaño.
+for_window [class="(?i)^rofi$"] floating enable, move position center
+for_window [class="(?i)^(org\.gnome\.Calculator|gnome-calculator|qalculate-gtk|org\.kde\.kcalc|kcalc)$"] floating enable, move position center
+for_window [class="(?i)^(org\.gnome\.design\.Palette|org\.gnome\.Characters|gnome-characters|org\.gnome\.font-viewer|gnome-font-viewer)$"] floating enable, move position center
+for_window [class="(?i)^(org\.kde\.polkit-kde-authentication-agent-1|polkit-kde-authentication-agent-1|polkit-gnome-authentication-agent-1|hyprpolkitagent)$"] floating enable, move position center
+for_window [class="(?i)^(pinentry|pinentry-.*|gcr-prompter|gcr-viewer)$"] floating enable, move position center
+for_window [class="(?i)^(zenity|org\.gnome\.Zenity|yad|org\.gnome\.FileRoller\.Progress)$"] floating enable, move position center
+
+# Selectores de archivos y diálogos (después de los tamaños de las apps).
+for_window [class="(?i)^(xdg-desktop-portal(-gtk|-gnome|-kde|-hyprland)?|org\.freedesktop\.impl\.portal\.desktop\.(gtk|gnome|kde))$"] floating enable, resize set 65 ppt 70 ppt, move position center
+for_window [title="^(Open File(s)?|Save File|Save As|Select (a )?(File|Folder)|Choose (a )?(File|Folder)|File (Upload|Download))(\.\.\.|…)?$"] floating enable, resize set 65 ppt 70 ppt, move position center
 # aylur-shell: the launcher, clipboard, wallpaper picker and power menu are managed windows (they
 # need keyboard focus); the bar and the other popups are override-redirect.
 for_window [class="^aylur-shell$"] floating enable, border pixel 0, move position 0 0
