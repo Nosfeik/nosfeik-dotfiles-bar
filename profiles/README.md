@@ -19,7 +19,8 @@
 | `profiles/<perfil>/picom.conf` | `~/.config/picom/picom.conf` | en la laptop hoy está en `~/.config/picom-laptop/picom.conf` |
 | `profiles/<perfil>/Xresources` | `~/.Xresources` | se tiene que cargar **antes** de i3 (i3 escala los gaps con `Xft.dpi` al arrancar); ly/xinit lo cargan y los perfiles hacen `xrdb -merge` otra vez |
 | `profiles/<perfil>/xsettingsd.conf` | `~/.config/xsettingsd/xsettingsd.conf` | plantilla de `theme-mono` (DPI, cursor, fuentes del perfil) |
-| `profiles/common/bin/theme-mono` | `~/.config/i3-local/theme-mono` y `~/.config/aylur-shell/on-theme` | colores de la barra en los dos perfiles |
+| `profiles/common/bin/theme-mono` | `~/.config/i3-local/theme-mono` | colores de la barra en los dos perfiles; las llamadas directas se envían a la barra si está activa |
+| `profiles/common/bin/on-theme` | `~/.config/aylur-shell/on-theme` | hook que ejecuta `theme-mono` con `NOSFEIK_THEME_HOOK=1`, sin volver a enviar el cambio a la barra |
 | `profiles/common/{kitty,shell}` | `~/.config/i3-local/{kitty,shell}` | kitty (`.xprofile`) y zsh (`.zshrc`) |
 | `profiles/common/themes/*` | `~/.local/share/themes/` | `nosfeik-dark` y `nosfeik-light` (GTK3) |
 | `profiles/common/icons/nosfeik-grey/index.theme` | `~/.local/share/icons/nosfeik-grey/` | carpeta real; `places/` enlazado a kora-pgrey |

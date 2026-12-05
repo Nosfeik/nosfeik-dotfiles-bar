@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Called by aylur-shell; bypass theme-mono's forwarding of direct user commands.
+exec env NOSFEIK_THEME_HOOK=1 "$(dirname "$(readlink -f "$0")")/theme-mono" "$@"

@@ -17,6 +17,8 @@
 #   GTK4   ~/.config/gtk-4.0/gtk.css trae los dos modos (@media prefers-color-scheme);
 #          el modo lo da gsettings color-scheme, que libadwaita sigue en vivo.
 #          Sin portal (xdg-desktop-portal-gtk) libadwaita no ve color-scheme.
+#          Las apps GTK4 sin libadwaita usan gtk-4.0 de nosfeik-dark/light,
+#          elegido por Net/ThemeName igual que GTK3.
 #   GTK3   el tema por xsettingsd, que las apps abiertas siguen en vivo:
 #          nosfeik-dark (adw-gtk3-dark) o nosfeik-light (adw-gtk3 sin variante
 #          oscura, porque settings.ini, compartido con Hyprland, pide prefer-dark),
@@ -84,6 +86,15 @@ case "${1:-}" in
         set_mode "$mode"
         ;;
     dark | light)
+        # Llamado por la barra (on-theme, que marca NOSFEIK_THEME_HOOK; o el
+        # enlace viejo ~/.config/aylur-shell/on-theme -> theme-mono, que se
+        # reconoce por el nombre): hace el trabajo. Llamado a mano con la barra
+        # corriendo: se lo pasa a la barra, que es la que manda el modo, y ella
+        # lo vuelve a llamar como hook. Sin esto se llamarían en círculo.
+        if [ "${NOSFEIK_THEME_HOOK:-0}" != 1 ] && [ "$(basename "$0")" != on-theme ] \
+            && pgrep -x -u "$(id -u)" aylur-shell >/dev/null; then
+            exec aylur-shell theme "$1"
+        fi
         set_mode "$1"
         ;;
     restore)

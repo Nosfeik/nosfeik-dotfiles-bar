@@ -1,17 +1,15 @@
 #!/bin/sh
-# VirtualBox VMSVGA: cuando cambias el tamaño de la ventana de la VM, el
-# kernel manda un evento "change" de drm, pero sin VBoxClient --vmsvga nadie
-# aplica el modo nuevo. Aquí pongo el modo preferido de Virtual-1 y vuelvo a
-# pintar el wallpaper para que se ajuste al tamaño nuevo.
-# Lo arranca la cadena de inicio de profiles/vm/i3.conf.
-# Una sola instancia: la de una sesión anterior sigue viva tras cerrar sesión
-# (udevadm no termina con X). Al matar su udevadm, su `read` recibe EOF y sale.
-pkill -u "$(id -u)" -f 'udevadm monitor --udev --subsystem-match=drm'
+# Follow DRM resize events in VirtualBox and VMware. Do not launch/kill
+# VBoxClient --vmsvga: newer Guest Additions already own the display through
+# vmsvga-session, and a second client fails with VERR_RESOURCE_BUSY.
+# A saved fixed mode is authoritative until vm-resolution auto removes it.
+# Only one monitor for this user; replacing its udevadm closes the old reader.
+pkill -u "$(id -u)" -f '^udevadm monitor --udev --subsystem-match=drm$' 2>/dev/null || true
 udevadm monitor --udev --subsystem-match=drm | while read -r line; do
     case $line in
         *change*)
-            "$HOME/.config/i3-local/bin/vm-resolution"
-            feh --no-fehbg --bg-fill "$HOME/.config/wallpaper"
+            "$HOME/.config/i3-local/bin/vm-resolution" &&
+                feh --no-fehbg --bg-fill "$HOME/.config/wallpaper"
             ;;
     esac
 done

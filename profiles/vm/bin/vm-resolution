@@ -1,9 +1,42 @@
 #!/bin/sh
-# Pone la resolución de la VM: la fija que elegiste en el menú de Pantalla de
-# la barra (~/.config/i3-local/resolution, p. ej. 1920x1200) o, si no hay, la
-# del tamaño de la ventana de VirtualBox/VMware (--preferred).
+# Shared VM policy, independent of VBoxClient (7.x can use vmsvga-session).
+#   no args: apply saved mode, otherwise preferred (session start/DRM event)
+#   auto: clear the fixed mode and follow the host window immediately
+#   fixed [MODE]: save MODE, or the current RandR mode even if absent from the
+#                 bar's shortened list; stop following host resize events
+#   status: print auto|fixed (the bar must use this policy, not VBoxClient PIDs)
+set -eu
 f="$HOME/.config/i3-local/resolution"
-if [ -s "$f" ] && xrandr --output Virtual-1 --mode "$(head -n 1 "$f")" 2>/dev/null; then
+if [ "${1:-}" = status ]; then
+    if [ -s "$f" ]; then echo fixed; else echo auto; fi
     exit 0
 fi
-exec xrandr --output Virtual-1 --preferred
+query=$(xrandr --query)
+output=$(printf '%s\n' "$query" | awk '$2 == "connected" { print $1; exit }')
+[ -n "$output" ] || { echo 'vm-resolution: no connected output' >&2; exit 1; }
+case ${1:-apply} in
+    auto)
+        rm -f "$f"
+        exec xrandr --output "$output" --preferred
+        ;;
+    fixed)
+        mode=${2:-$(printf '%s\n' "$query" | awk -v out="$output" '
+            $2 == "connected" || $2 == "disconnected" { active = ($1 == out) }
+            active && /[*]/ { print $1; exit }')}
+        [ -n "$mode" ] || { echo 'vm-resolution: no current mode' >&2; exit 1; }
+        xrandr --output "$output" --mode "$mode"
+        mkdir -p "$(dirname "$f")"
+        tmp=$(mktemp "$f.XXXXXX")
+        printf '%s\n' "$mode" >"$tmp"
+        mv -f "$tmp" "$f"
+        exit 0
+        ;;
+    apply) ;;
+    *) echo 'usage: vm-resolution [auto|fixed [MODE]|status]' >&2; exit 2 ;;
+esac
+if [ -s "$f" ]; then
+    # Never silently turn an explicit fixed policy into auto on a transient
+    # mode-setting failure. A later DRM event/login can retry it.
+    exec xrandr --output "$output" --mode "$(head -n 1 "$f")"
+fi
+exec xrandr --output "$output" --preferred

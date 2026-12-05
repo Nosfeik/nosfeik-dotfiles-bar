@@ -403,8 +403,8 @@ fmt_secs() {
 
 # Última línea con texto del log (sin colores ni \r de las barras de progreso).
 last_log_line() {
-    tail -c 800 "$LOG" 2>/dev/null | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
-        | grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//' || true
+    { tail -c 800 "$LOG" | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
+        | grep -a -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//'; } 2>/dev/null || true
 }
 
 # <etiqueta> <comando> [args...]: con UI corre el paso en segundo plano con su
@@ -585,9 +585,9 @@ panel_on_amd() {
 APT_PACKAGES=(
     xz-utils
     # X11 (enough for a Kali installed without a desktop)
-    xserver-xorg xinit xauth x11-xserver-utils x11-xkb-utils xinput dbus-x11
+    xserver-xorg xserver-xorg-input-all xserver-xorg-video-all xinit xauth x11-xserver-utils x11-xkb-utils xinput dbus-x11
     # desktop
-    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick nautilus
+    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick
     adwaita-icon-theme hicolor-icon-theme fonts-dejavu-core brightnessctl
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
     pipewire pipewire-pulse wireplumber pavucontrol
@@ -603,6 +603,10 @@ APT_PACKAGES=(
 )
 # Arch counterparts pam/libxcb come through base-devel/Xorg; ly is Kali-only.
 APT_LY=(libpam0g-dev libxcb-xkb-dev)
+# Local files/trash and USB volumes, plus image/video thumbnails. Deliberately
+# omit gvfs-backends (network/cloud mounts) and the GNOME portal/desktop stack.
+APT_NAUTILUS=(nautilus gvfs gvfs-fuse udisks2 shared-mime-info
+    libgdk-pixbuf2.0-bin ffmpegthumbnailer)
 APT_LAPTOP=(xss-lock policykit-1-gnome)
 # theme-mono (both profiles): xsettingsd hands GTK its theme, icons and DPI;
 # libadwaita follows color-scheme only through the settings portal
@@ -624,6 +628,7 @@ without_nautilus() {
 install_apt() {
     local pkgs p extras=()
     mapfile -t pkgs < <(without_nautilus "${APT_PACKAGES[@]}" "${APT_THEME[@]}")
+    [ "$DO_NAUTILUS" -eq 0 ] || pkgs+=("${APT_NAUTILUS[@]}")
     [ "$PROFILE" = laptop ] && pkgs+=("${APT_LAPTOP[@]}")
     info "Installing packages with apt"
     run sudo apt-get "${APT_OPTS[@]}" update
@@ -661,15 +666,17 @@ install_apt() {
     # provides it for good; it is blocked below so aylur-shell stays the server.
     run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
         dunst libnotify-bin libnotify4 "$agent"
-    run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y "${pkgs[@]}"
+    # Keep recommends off on subsequent transactions too: apt can otherwise
+    # pull recommendations of already-installed Nautilus/portal packages back in.
+    run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${pkgs[@]}"
     if [ "${#extras[@]}" -gt 0 ]; then
-        run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y "${extras[@]}" \
+        run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${extras[@]}" \
             || warn "Paquetes opcionales no disponibles; se omiten. Log: $LOG"
     fi
     # Super+g opens x-www-browser. Firefox ESR only if there is no browser yet,
     # apart from the main list: a missing package would make the whole install fail.
     if ! have x-www-browser; then
-        run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y firefox-esr \
+        run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends firefox-esr \
             || warn "firefox-esr not available; install a browser for Super+g"
     fi
     if [ "$PROFILE" = laptop ]; then
@@ -965,14 +972,15 @@ install_adw_gtk3() {
 KORA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/kora-pgrey"
 install_kora_pgrey() {
     local found
-    if found="$(find_theme icons kora-pgrey)"; then
+    if found="$(find_theme icons kora-pgrey)" && [ -z "$(find "$found/" -xtype l -print -quit)" ]; then
         info "Icon theme kora-pgrey found in $found"
         return
     fi
     info "Installing the icon theme kora-pgrey from GitHub (bikass/kora)"
     if [ "$DRY_RUN" -eq 1 ]; then
         fetch -fsSL -o /tmp/kora.tar.gz "<latest bikass/kora tarball>"
-        run tar -xzf /tmp/kora.tar.gz --wildcards '*/kora-pgrey/*'
+        run tar -xzf /tmp/kora.tar.gz --wildcards '*/kora-pgrey/*' '*/kora/*'
+        run mv kora "$(dirname "$KORA_DIR")/kora"
         run mv kora-pgrey "$KORA_DIR"
         return
     fi
@@ -984,9 +992,12 @@ install_kora_pgrey() {
     fi
     tmp="$(mktemp -d "$WORK_DIR/download.XXXXXX")"
     if fetch -fsSL -o "$tmp/kora.tar.gz" "$url" \
-        && tar -xzf "$tmp/kora.tar.gz" -C "$tmp" --wildcards '*/kora-pgrey/*'; then
+        && tar -xzf "$tmp/kora.tar.gz" -C "$tmp" --wildcards '*/kora-pgrey/*' '*/kora/*'; then
         src="$(find "$tmp" -mindepth 2 -maxdepth 2 -type d -name kora-pgrey | head -n 1)"
         if [ -n "$src" ]; then
+            # pgrey links to ../kora (including places/symbolic). Publish the
+            # matching base from the same release before exposing those links.
+            publish_dir "$(dirname "$src")/kora" "$(dirname "$KORA_DIR")/kora"
             publish_dir "$src" "$KORA_DIR"
         else
             warn "kora-pgrey not found in $url"
@@ -1034,7 +1045,7 @@ link_configs() {
     link "$COMMON_DIR/bin/theme-mono" "$CONFIG_DIR/i3-local/theme-mono"
     # aylur-shell runs ~/.config/aylur-shell/on-theme when its theme changes.
     real_dir "$CONFIG_DIR/aylur-shell"
-    link "$COMMON_DIR/bin/theme-mono" "$CONFIG_DIR/aylur-shell/on-theme"
+    link "$COMMON_DIR/bin/on-theme" "$CONFIG_DIR/aylur-shell/on-theme"
     link "$COMMON_DIR/kitty" "$CONFIG_DIR/i3-local/kitty"
     # shellcheck disable=SC2016 # expanded by the login shell, not here
     local line='[ -d "$HOME/.config/i3-local/kitty" ] && export KITTY_CONFIG_DIRECTORY="$HOME/.config/i3-local/kitty"'
@@ -1132,14 +1143,19 @@ setup_wallpapers() {
     # copy is enough; aylur-shell regenerates it when the picker changes the wallpaper.
     local thumb="$REPO/eww/assets/wallpaper.png" im=convert
     have magick && im=magick
+    [ -n "$src" ] && [ -f "$src" ] || src="$REPO/eww/assets/wallpapers/7.jpeg"
+    if [ -f "$thumb" ] && [ "$thumb" -nt "$src" ]; then
+        info "Launcher wallpaper thumbnail already up to date"
+        return
+    fi
     if [ "$DRY_RUN" -eq 1 ]; then
-        run "$im" -quiet "${src}[0]" -resize '640x>' "png:$thumb"
+        run "$im" -quiet "${src}[0]" -resize '640x>' -strip "png:$thumb"
     else
         local tmp
         tmp=$(mktemp "$WORK_DIR/wallpaper.XXXXXX")
-        if [ -z "$src" ] || ! "$im" -quiet "${src}[0]" -resize '640x>' "png:$tmp"; then
+        if [ -z "$src" ] || ! "$im" -quiet "${src}[0]" -resize '640x>' -strip "png:$tmp"; then
             warn "Could not read $wallpaper; using Aylur's wallpaper for the launcher"
-            "$im" -quiet "$REPO/eww/assets/wallpapers/7.jpeg" -resize '640x>' "png:$tmp"
+            "$im" -quiet "$REPO/eww/assets/wallpapers/7.jpeg" -resize '640x>' -strip "png:$tmp"
         fi
         atomic_install 644 "$tmp" "$thumb"
         rm -f "$tmp"
@@ -1156,7 +1172,7 @@ setup_vm_guest() {
                 info "VirtualBox guest utilities found ($(have VBoxClient-all && echo VBoxClient-all || echo VBoxClient))"
             elif [ "$DISTRO" = kali ] && [ "$DO_PACKAGES" -eq 1 ]; then
                 info "VirtualBox detected: installing guest utilities (VBoxClient)"
-                run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y virtualbox-guest-x11 \
+                run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends virtualbox-guest-x11 \
                     || warn "virtualbox-guest-x11 not available; install the Guest Additions from the VirtualBox menu"
             elif [ "$DISTRO" = arch ] && [ "$DO_PACKAGES" -eq 1 ]; then
                 : # virtualbox-guest-utils was installed with pacman
@@ -1171,7 +1187,7 @@ setup_vm_guest() {
         vmware)
             if [ "$DISTRO" = kali ] && [ "$DO_PACKAGES" -eq 1 ]; then
                 info "VMware detected: installing open-vm-tools-desktop"
-                run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y open-vm-tools-desktop
+                run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends open-vm-tools-desktop
             elif [ "$DISTRO" = arch ] && { have vmware-user-suid-wrapper || [ "$DO_PACKAGES" -eq 1 ]; }; then
                 run sudo systemctl enable --now vmtoolsd.service
             fi
@@ -1261,11 +1277,35 @@ check_display_manager() {
     fi
 }
 
+# Ly's own session search path hides the distro's debug entry without modifying
+# /usr/share/xsessions. Other installed X11 sessions remain available.
+configure_ly_sessions() {
+    local desktop config
+    run sudo mkdir -p /etc/ly/xsessions /etc/ly/i3-session
+    for desktop in /usr/share/xsessions/*.desktop; do
+        [ -f "$desktop" ] || continue
+        case "${desktop##*/}" in i3.desktop|i3-with-shmlog.desktop) continue ;; esac
+        run sudo ln -sfn "$desktop" "/etc/ly/xsessions/${desktop##*/}"
+    done
+    # Ly 1.3.2 selects the last discovered session for a first-time user
+    # (Session.zig addedSession). Discover plain i3 last, after the other X11
+    # sessions. Keep the debug entry out of both directories.
+    # Also works in a dry run before i3-wm has been installed.
+    run sudo ln -sfn /usr/share/xsessions/i3.desktop /etc/ly/i3-session/i3.desktop
+    if [ "$DRY_RUN" -eq 1 ]; then
+        dry; printf 'set /etc/ly/config.ini: xsessions = /etc/ly/xsessions:/etc/ly/i3-session\n'
+    else
+        config=$(sed '/^[[:space:]]*xsessions[[:space:]]*=/d' /etc/ly/config.ini)
+        write_file /etc/ly/config.ini "$config
+xsessions = /etc/ly/xsessions:/etc/ly/i3-session" sudo
+    fi
+}
+
 install_ly() {
     local zig_env="$SRC_DIR/zig-$ZIG_VERSION" ly_src="$SRC_DIR/ly" ly_stage="$SRC_DIR/ly-stage" f dm
     run mkdir -p "$SRC_DIR"
     if [ "$DO_PACKAGES" -eq 1 ]; then
-        run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y "${APT_LY[@]}"
+        run sudo env DEBIAN_FRONTEND=noninteractive apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${APT_LY[@]}"
     fi
     if [ ! -x "$zig_env/bin/python" ] || ! "$zig_env/bin/python" -m ziglang version 2>/dev/null | grep -qx "$ZIG_VERSION"; then
         # ~90 MB: with --quiet it looked frozen on slow connections, so pip
@@ -1324,6 +1364,7 @@ install_ly() {
                 "$ly_stage/etc/ly/config.ini")" sudo
         fi
     fi
+    configure_ly_sessions
     # Validate/enable the replacement before disabling a working login manager.
     run sudo systemctl daemon-reload
     run sudo systemctl enable "ly@tty$LY_TTY.service"
@@ -1374,6 +1415,17 @@ set_login_shell() {
 # Nautilus como explorador por defecto (Kali trae Thunar). Si ya elegiste otro
 # que no es Thunar/pcmanfm/etc. (por ejemplo abrir carpetas en kitty), se respeta.
 default_file_manager() {
+    # Existing VM installs may already have KWallet from Nautilus recommends.
+    # Hide its launcher locally; do not uninstall packages the user may use.
+    local desktop desktop_id
+    while IFS= read -r -d '' desktop; do
+        desktop_id=${desktop#/usr/share/applications/}
+        desktop_id=${desktop_id//\//-}
+        write_file "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$desktop_id" "[Desktop Entry]
+Type=Application
+Name=KWalletManager
+Hidden=true"
+    done < <(find /usr/share/applications -type f -iname '*kwalletmanager*.desktop' -print0 2>/dev/null)
     have nautilus && have xdg-mime || return 0
     local cur
     cur=$(xdg-mime query default inode/directory 2>/dev/null)

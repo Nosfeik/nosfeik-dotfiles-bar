@@ -22,9 +22,18 @@ imprime cada paso va a `~/.local/state/nosfeik-dotfiles-bar/install.log`. Con `-
 línea por línea, como antes.
 
 Córrelo como tu usuario normal, pide `sudo` cuando lo necesita. Al terminar, cierra sesión y entra
-a la sesión **i3**. Para actualizar: `git pull` y otra vez `./install.sh`.
+a la sesión **i3**. Para actualizar este repo: `git pull` y otra vez `./install.sh`.
+Un checkout del predecesor **dotfiles-eww** no comparte historia con este repo: no se puede
+actualizar con `git pull`; haz un clon nuevo de `nosfeik-dotfiles-bar`.
 
-Desde una Kali sin escritorio también jala en una línea:
+Desde una Kali sin escritorio también jala en una línea. Sin flags abre el menú y el checklist:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nosfeik/nosfeik-dotfiles-bar/main/bootstrap.sh | bash
+```
+
+Con `--vm` (o `--laptop`) elige el perfil directamente, sin menú ni checklist, con los
+componentes predeterminados. Puedes omitir componentes con `--no-*`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nosfeik/nosfeik-dotfiles-bar/main/bootstrap.sh | bash -s -- --vm
