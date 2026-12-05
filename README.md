@@ -114,11 +114,13 @@ En **VMware** uso su Full Screen (`Ctrl+Alt+Enter`): llena la pantalla sin menú
 El fullscreen de i3 deja todo eso encima. Con Tools, Super va al guest con el mouse dentro de
 la consola y al host al salir; `Ctrl+Alt` suelta el teclado sin mover el mouse.
 
-Si la consola de VMware se queda negra o con pedazos de otras ventanas, casi siempre es porque la VM
-arrancó directo en Full Screen: el render Vulkan de VMware falla desde el inicio (en el log sale
-`vkAcquireNextImageKHR() failed`) y ya no se recupera. Arrancándola en ventana y entrando después con
-`Ctrl+Alt+Enter` no pasa. VMware arranca en Full Screen si la apagaste estando en Full Screen; con la VM
-apagada quita `gui.lastPoweredViewMode` del `.vmx`. No le pongas `mks.enableGLRenderer`: en Linux
+Si la consola de VMware se queda negra o con pedazos de otras ventanas, es porque la ventana no se
+veía cuando la VM arrancó: si arranca directo en Full Screen o en un workspace que no tienes en
+pantalla, el render Vulkan de VMware falla desde el inicio (en el log sale
+`vkAcquireNextImageKHR() failed`) y ya no se recupera. Arráncala en ventana y con su workspace a la
+vista; después ya puedes cambiar de workspace o entrar con `Ctrl+Alt+Enter`. Si ya se rompió, no
+hace falta apagarla: suspéndela y reanúdala con la ventana a la vista. VMware arranca en Full Screen
+si la apagaste estando en Full Screen; con la VM apagada quita `gui.lastPoweredViewMode` del `.vmx`. No le pongas `mks.enableGLRenderer`: en Linux
 Workstation solo tiene el render Vulkan, y sin él la VM se queda sin aceleración y va lenta.
 
 En **VirtualBox** uso escalado (`Host+C`, Host normalmente es Ctrl derecho), o fullscreen de i3
