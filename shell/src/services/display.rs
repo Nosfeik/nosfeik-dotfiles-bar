@@ -37,7 +37,8 @@ static RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
 /// vbox-autofit and the i3 start chain use it instead of the window size;
 /// without it the VM follows the VirtualBox/VMware window (`--preferred`).
 fn fixed_file() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/i3-local/resolution"))
+    std::env::var_os("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".config/i3-local/resolution"))
 }
 
 fn fixed_mode() -> Option<String> {
@@ -125,8 +126,13 @@ fn read(conn: &impl Connection, root: u32) -> Option<State> {
                 }
             }
         }
-        modes.sort_by_key(|m| std::cmp::Reverse(u32::from(m.w) * u32::from(m.h)));
-        modes.truncate(MAX_MODES);
+        let preferred: Vec<_> = info
+            .modes
+            .iter()
+            .take(usize::from(info.num_preferred))
+            .filter_map(|id| names.get(id).map(|(_, w, h)| (*w, *h)))
+            .collect();
+        retain_modes(&mut modes, (crtc.width, crtc.height), &preferred);
         return Some(State {
             output: String::from_utf8_lossy(&info.name).into_owned(),
             modes,
@@ -134,6 +140,77 @@ fn read(conn: &impl Connection, root: u32) -> Option<State> {
         });
     }
     None
+}
+
+/// Keep the area order and the menu bound, reserving slots for active/preferred
+/// resolutions even when a VM advertises many larger synthetic modes.
+fn retain_modes(modes: &mut Vec<Mode>, current: (u16, u16), preferred: &[(u16, u16)]) {
+    modes.sort_by_key(|m| std::cmp::Reverse(u32::from(m.w) * u32::from(m.h)));
+    let mut keep = vec![false; modes.len()];
+    let mut count = 0;
+    for size in std::iter::once(&current).chain(preferred) {
+        if let Some(i) = modes.iter().position(|m| (m.w, m.h) == *size) {
+            if !keep[i] && count < MAX_MODES {
+                keep[i] = true;
+                count += 1;
+            }
+        }
+    }
+    for k in &mut keep {
+        if count == MAX_MODES {
+            break;
+        }
+        if !*k {
+            *k = true;
+            count += 1;
+        }
+    }
+    let mut i = 0;
+    modes.retain(|_| {
+        let selected = keep[i];
+        i += 1;
+        selected
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_limit_keeps_small_current_and_preferred_in_area_order() {
+        let mut modes: Vec<_> = (1..=25)
+            .map(|n| Mode {
+                name: n.to_string(),
+                w: n * 100,
+                h: 800,
+            })
+            .collect();
+        retain_modes(&mut modes, (300, 800), &[(200, 800)]);
+        assert_eq!(modes.len(), MAX_MODES);
+        assert!(modes.iter().any(|m| m.w == 300));
+        assert!(modes.iter().any(|m| m.w == 200));
+        assert!(modes.windows(2).all(|p| p[0].w >= p[1].w));
+        assert_eq!(modes[0].w, 2500);
+    }
+
+    #[test]
+    fn mode_limit_handles_overlap_missing_and_short_lists() {
+        for count in [0, 3, 25] {
+            let mut modes: Vec<_> = (1..=count)
+                .map(|n| Mode {
+                    name: n.to_string(),
+                    w: n * 100,
+                    h: 800,
+                })
+                .collect();
+            retain_modes(&mut modes, (100, 800), &[(100, 800), (99, 99)]);
+            assert_eq!(modes.len(), usize::from(count).min(MAX_MODES));
+            if count > 0 {
+                assert!(modes.iter().any(|m| m.w == 100));
+            }
+        }
+    }
 }
 
 fn publish() {
@@ -158,7 +235,11 @@ fn publish() {
         .collect();
     drop(guard);
     let vbox = vboxclient_available();
-    let enabled = if vbox { !vmsvga_pids().is_empty() } else { fixed_mode().is_none() };
+    let enabled = if vbox {
+        !vmsvga_pids().is_empty()
+    } else {
+        fixed_mode().is_none()
+    };
     crate::bus::publish(
         "display",
         &json!({
@@ -261,7 +342,11 @@ pub fn command(args: &[&str]) -> Result<(), String> {
             let (output, current) = {
                 let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
                 let st = guard.as_ref().ok_or("display: RandR not available")?;
-                let cur = st.modes.iter().find(|m| (m.w, m.h) == st.size).map(|m| m.name.clone());
+                let cur = st
+                    .modes
+                    .iter()
+                    .find(|m| (m.w, m.h) == st.size)
+                    .map(|m| m.name.clone());
                 (st.output.clone(), cur)
             };
             if fixed_mode().is_some() {

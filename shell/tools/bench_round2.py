@@ -131,15 +131,23 @@ with tempfile.TemporaryDirectory(prefix='aylur-bench-') as tmp:
             results['popups']={}
             for name in ['systray','tray_menu','rog','calendar','media','quicksettings','powermenu','app_launcher','clipboard','wallpapers','display','keyboard']:
                 a=cpu(app.pid)
+                x_before=cpu(xvfb.pid)
+                p_before=cpu(compositor.pid) if env.get('AYLUR_BENCH_PICOM') else 0
                 geometries=[]
+                window_ids=[]
                 for _ in range(5):
                     command('open',name)
                     ids=wait_for(lambda: wins(name))
+                    window_ids.append(ids[0])
                     time.sleep(.15)
                     geometries.append(run('xdotool','getwindowgeometry','--shell',ids[0]))
                     command('close',name)
                     wait_for(lambda: not wins(name))
-                results['popups'][name]={'cpu_ms_per_cycle':(cpu(app.pid)-a)*1000/5,'geometry':geometries[-1]}
+                    time.sleep(.15) # include compositor work after unmap/destroy
+                results['popups'][name]={'cpu_ms_per_cycle':(cpu(app.pid)-a)*1000/5,'geometry':geometries[-1],
+                    'xvfb_cpu_ms_per_cycle':(cpu(xvfb.pid)-x_before)*1000/5,
+                    'picom_cpu_ms_per_cycle':(cpu(compositor.pid)-p_before)*1000/5 if env.get('AYLUR_BENCH_PICOM') else 0,
+                    'window_ids':window_ids}
         command('open','app_launcher')
         win=wait_for(lambda: wins('app_launcher'))[0]
         time.sleep(.5)

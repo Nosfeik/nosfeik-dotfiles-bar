@@ -146,7 +146,7 @@ pub enum WindowKind {
         close_on_outside: bool,
         click_through: bool,
     },
-    /// Managed by i3 (`_NET_WM_WINDOW_TYPE_DIALOG`), gets keyboard focus.
+    /// Override-redirect dialog, gets keyboard focus and a keyboard grab.
     /// `rect` None = full monitor. Escape / focus-out call `App::on_outside_click`.
     Dialog { rect: Option<Rect> },
 }
@@ -176,7 +176,7 @@ pub struct WindowSpec {
 pub enum Effect {
     /// Run the command line through `sh -c` detached (like eww onclick).
     Spawn(String),
-    /// Re-read `App::windows()`: open new ones, destroy missing ones.
+    /// Re-read `App::windows()`: map new ones, unmap and cache missing ones.
     WindowsChanged,
     /// Rebuild and fully repaint all open windows after a palette change.
     Repaint,

@@ -96,7 +96,6 @@ struct Win<M> {
     need_paint: bool,
     reuse_layout: bool,
     full_upload: bool,
-    exposed: bool,
     last_hash: Option<u64>,
     hash_path: Vec<u32>,
     canvas: Option<Pixmap>,
@@ -115,6 +114,30 @@ struct Win<M> {
     backdrop: Option<Window>,
     backdrop_pixel: Option<u32>,
     mapped: bool,
+    surface: Option<(u32, u32, u32)>,
+    previous_focus: Option<Window>,
+}
+
+/// Geometry can change without changing the visual, input policy or XID.
+fn reusable(a: &WindowSpec, b: &WindowSpec) -> bool {
+    a.name == b.name
+        && match (&a.kind, &b.kind) {
+            (WindowKind::Dock { .. }, WindowKind::Dock { .. })
+            | (WindowKind::Dialog { .. }, WindowKind::Dialog { .. }) => true,
+            (
+                WindowKind::Overlay {
+                    close_on_outside: a,
+                    click_through: b,
+                    ..
+                },
+                WindowKind::Overlay {
+                    close_on_outside: c,
+                    click_through: d,
+                    ..
+                },
+            ) => a == c && b == d,
+            _ => false,
+        }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -422,7 +445,6 @@ impl X {
     fn create_at<M>(&self, spec: &WindowSpec, geom: Rect) -> R<Win<M>> {
         let c = &self.conn;
         let id = c.generate_id().map_err(e)?;
-        let managed = matches!(spec.kind, WindowKind::Dialog { .. });
         let mut mask = EventMask::EXPOSURE
             | EventMask::STRUCTURE_NOTIFY
             | EventMask::BUTTON_PRESS
@@ -430,15 +452,12 @@ impl X {
             | EventMask::POINTER_MOTION
             | EventMask::LEAVE_WINDOW
             | EventMask::ENTER_WINDOW;
-        mask |= EventMask::KEY_PRESS;
-        if managed {
-            mask |= EventMask::FOCUS_CHANGE;
-        }
+        mask |= EventMask::KEY_PRESS | EventMask::FOCUS_CHANGE;
         let aux = CreateWindowAux::new()
             .background_pixel(0)
             .border_pixel(0)
             .colormap(self.colormap)
-            .override_redirect(u32::from(!managed))
+            .override_redirect(1)
             .event_mask(mask);
         c.create_window(
             32,
@@ -621,7 +640,6 @@ impl X {
             need_paint: true,
             reuse_layout: false,
             full_upload: true,
-            exposed: false,
             last_hash: None,
             hash_path: Vec::new(),
             canvas: None,
@@ -638,6 +656,8 @@ impl X {
             backdrop: None,
             backdrop_pixel: None,
             mapped: false,
+            surface: None,
+            previous_focus: None,
         })
     }
 
@@ -670,11 +690,25 @@ impl X {
                 .map_err(e)?;
             if matches!(
                 w.spec.kind,
-                WindowKind::Overlay {
-                    close_on_outside: true,
-                    ..
-                }
+                WindowKind::Dialog { .. }
+                    | WindowKind::Overlay {
+                        close_on_outside: true,
+                        ..
+                    }
             ) {
+                if matches!(w.spec.kind, WindowKind::Dialog { .. }) {
+                    w.previous_focus = Some(
+                        self.conn
+                            .get_input_focus()
+                            .map_err(e)?
+                            .reply()
+                            .map_err(e)?
+                            .focus,
+                    );
+                    self.conn
+                        .set_input_focus(InputFocus::PARENT, w.id, x11rb::CURRENT_TIME)
+                        .map_err(e)?;
+                }
                 self.conn
                     .grab_keyboard(
                         false,
@@ -702,18 +736,48 @@ impl X {
         }
     }
 
-    fn destroy<M>(&self, mut w: Win<M>) {
-        if let Some(b) = w.buf.take() {
-            self.free_buf(b);
+    fn unmap<M>(&self, w: &mut Win<M>) {
+        if !w.mapped {
+            return;
         }
         if matches!(
             w.spec.kind,
-            WindowKind::Overlay {
-                close_on_outside: true,
-                ..
-            }
+            WindowKind::Dialog { .. }
+                | WindowKind::Overlay {
+                    close_on_outside: true,
+                    ..
+                }
         ) {
             let _ = self.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+        }
+        if let Some(focus) = w.previous_focus.take() {
+            // The previous client may have closed while the popup was open.
+            let valid = focus <= 1
+                || self
+                    .conn
+                    .get_window_attributes(focus)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .is_some_and(|a| a.map_state == MapState::VIEWABLE);
+            let _ = self.conn.set_input_focus(
+                InputFocus::POINTER_ROOT,
+                if valid { focus } else { self.root },
+                x11rb::CURRENT_TIME,
+            );
+        }
+        for id in [Some(w.id), w.catcher, w.backdrop].into_iter().flatten() {
+            let _ = self.conn.unmap_window(id);
+        }
+        w.mapped = false;
+    }
+
+    fn destroy<M>(&self, mut w: Win<M>) {
+        self.unmap(&mut w);
+        if let Some(b) = w.buf.take() {
+            self.free_buf(b);
+        }
+        if let Some((id, _, _)) = w.surface {
+            let _ = self.conn.free_pixmap(id);
         }
         if let Some(catcher) = w.catcher {
             let _ = self.conn.destroy_window(catcher);
@@ -723,6 +787,36 @@ impl X {
         }
         let _ = self.conn.free_gc(w.gc);
         let _ = self.conn.destroy_window(w.id);
+    }
+
+    fn reopen<M>(&self, w: &mut Win<M>, spec: WindowSpec) -> R<()> {
+        w.spec = spec;
+        let m = self.monitor;
+        for id in [w.catcher, w.backdrop].into_iter().flatten() {
+            self.conn
+                .configure_window(
+                    id,
+                    &ConfigureWindowAux::new()
+                        .x(m.x)
+                        .y(m.y)
+                        .width(m.w)
+                        .height(m.h),
+                )
+                .map_err(e)?;
+        }
+        w.vs = ViewState {
+            blink_on: true,
+            ..Default::default()
+        };
+        w.need_view = true;
+        w.need_paint = true;
+        w.full_upload = true;
+        w.last_hash = None;
+        w.press = None;
+        w.drag = None;
+        w.pending_input = None;
+        w.has_focus = false;
+        Ok(())
     }
 
     fn alloc_buf(&mut self, len: usize) -> Buf {
@@ -775,8 +869,25 @@ impl X {
     /// Convert the canvas to BGRA into the window buffer and upload what
     /// changed inside `region` (the whole window after Expose/resize).
     fn upload<M>(&mut self, w: &mut Win<M>, region: Option<IRect>) -> R<()> {
-        if !w.exposed {
-            return Ok(());
+        // An unmapped window has no drawable storage. Populate its background
+        // pixmap before MapWindow so the server's very first frame is current.
+        if w.surface
+            .is_none_or(|(_, a, b)| (a, b) != (w.geom.w, w.geom.h))
+        {
+            let id = self.conn.generate_id().map_err(e)?;
+            self.conn
+                .create_pixmap(32, id, w.id, w.geom.w as u16, w.geom.h as u16)
+                .map_err(e)?;
+            self.conn
+                .change_window_attributes(
+                    w.id,
+                    &ChangeWindowAttributesAux::new().background_pixmap(id),
+                )
+                .map_err(e)?;
+            if let Some((old, _, _)) = w.surface.replace((id, w.geom.w, w.geom.h)) {
+                self.conn.free_pixmap(old).map_err(e)?;
+            }
+            w.full_upload = true;
         }
         let (ww, wh) = (w.geom.w as usize, w.geom.h as usize);
         if w.buf.as_ref().is_none_or(|b| match b {
@@ -853,9 +964,8 @@ impl X {
     }
 
     /// Expose replays the existing server-format pixels; it never invalidates
-    /// the tree hash. The first Expose uploads a canvas painted before mapping.
+    /// the tree hash. The background pixmap already contains the first frame.
     fn expose<M>(&mut self, w: &mut Win<M>, ev: &ExposeEvent) -> R<()> {
-        w.exposed = true;
         let ready = w
             .canvas
             .as_ref()
@@ -898,7 +1008,7 @@ impl X {
         match w.buf.as_mut() {
             Some(Buf::Shm(s)) => {
                 c.shm_put_image(
-                    w.id,
+                    w.surface.expect("surface").0,
                     w.gc,
                     w.geom.w as u16,
                     w.geom.h as u16,
@@ -931,7 +1041,7 @@ impl X {
                     }
                     c.put_image(
                         ImageFormat::Z_PIXMAP,
-                        w.id,
+                        w.surface.expect("surface").0,
                         w.gc,
                         sw as u16,
                         n as u16,
@@ -946,6 +1056,20 @@ impl X {
                 }
             }
             None => {}
+        }
+        if w.mapped {
+            c.copy_area(
+                w.surface.expect("surface").0,
+                w.id,
+                w.gc,
+                x as i16,
+                y as i16,
+                x as i16,
+                y as i16,
+                sw as u16,
+                sh as u16,
+            )
+            .map_err(e)?;
         }
         Ok(())
     }
@@ -1010,6 +1134,7 @@ struct Engine<A: App> {
     cx: Ctx,
     kb: Keyboard,
     wins: Vec<Win<A::Msg>>,
+    cached: Vec<Win<A::Msg>>,
     msgs: Vec<A::Msg>,
     windows_changed: bool,
     quit: bool,
@@ -1018,12 +1143,18 @@ struct Engine<A: App> {
     hovered_window: Option<Window>,
     tooltip: super::tooltip::Hover,
     tooltip_win: Option<Win<()>>,
+    tooltip_cached: Option<Win<()>>,
 }
 
 impl<A: App> Engine<A> {
     fn hide_tooltip(&mut self) {
-        if let Some(w) = self.tooltip_win.take() {
-            self.x.destroy(w);
+        if let Some(mut w) = self.tooltip_win.take() {
+            self.x.unmap(&mut w);
+            if let Some(b) = w.buf.take() {
+                self.x.free_buf(b);
+            }
+            w.canvas = None;
+            self.tooltip_cached = Some(w);
         }
     }
 
@@ -1093,15 +1224,30 @@ impl<A: App> Engine<A> {
                 click_through: true,
             },
         };
-        let mut w = self.x.create_at::<()>(
-            &spec,
-            Rect {
-                x,
-                y,
-                w: width,
-                h: height,
-            },
-        )?;
+        let geom = Rect {
+            x,
+            y,
+            w: width,
+            h: height,
+        };
+        let mut w = if let Some(mut w) = self.tooltip_cached.take() {
+            self.x.reopen(&mut w, spec)?;
+            self.x
+                .conn
+                .configure_window(
+                    w.id,
+                    &ConfigureWindowAux::new()
+                        .x(x)
+                        .y(y)
+                        .width(width)
+                        .height(height),
+                )
+                .map_err(e)?;
+            w.geom = geom;
+            w
+        } else {
+            self.x.create_at::<()>(&spec, geom)?
+        };
         self.x
             .conn
             .change_property32(
@@ -1169,8 +1315,33 @@ impl<A: App> Engine<A> {
             if specs.iter().any(|s| *s == self.wins[i].spec) {
                 i += 1;
             } else {
-                let w = self.wins.remove(i);
-                self.x.destroy(w);
+                let mut w = self.wins.remove(i);
+                self.x.unmap(&mut w);
+                if self.hovered_window == Some(w.id) {
+                    self.hovered_window = None;
+                }
+                self.hide_tooltip();
+                self.tooltip.dismiss();
+                // Retain only server surfaces, not view trees, raster buffers or SHM.
+                if let Some(b) = w.buf.take() {
+                    self.x.free_buf(b);
+                }
+                w.canvas = None;
+                w.damage_mask = None;
+                w.tree = None;
+                w.node = None;
+                w.damage = Default::default();
+                self.cached.push(w);
+                while self.cached.len() > 12
+                    || self
+                        .cached
+                        .iter()
+                        .map(|w| u64::from(w.geom.w) * u64::from(w.geom.h) * 4)
+                        .sum::<u64>()
+                        > 32 * 1024 * 1024
+                {
+                    self.x.destroy(self.cached.remove(0));
+                }
                 closed = true;
             }
         }
@@ -1179,7 +1350,13 @@ impl<A: App> Engine<A> {
         }
         for s in specs {
             if !self.wins.iter().any(|w| w.spec == s) {
-                let w = self.x.create(&s)?;
+                let w = if let Some(i) = self.cached.iter().position(|w| reusable(&w.spec, &s)) {
+                    let mut w = self.cached.remove(i);
+                    self.x.reopen(&mut w, s)?;
+                    w
+                } else {
+                    self.x.create(&s)?
+                };
                 self.wins.push(w);
             }
         }
@@ -1708,53 +1885,6 @@ impl<A: App> Engine<A> {
                     }
                 }
             }
-            Event::MapNotify(ev) => {
-                if let Some(i) = self.win_index(ev.window) {
-                    let w = &self.wins[i];
-                    if matches!(w.spec.kind, WindowKind::Dialog { .. }) {
-                        // i3's existing for_window rule moves dialogs to 0,0.
-                        // Reapply the panel position after it has managed/mapped
-                        // the client, retaining its normal keyboard focus.
-                        let _ = self.x.conn.configure_window(
-                            w.id,
-                            &ConfigureWindowAux::new()
-                                .x(w.geom.x)
-                                .y(w.geom.y)
-                                .stack_mode(StackMode::ABOVE),
-                        );
-                        // Managed clients are reparented: the catcher must be
-                        // below the WM's root child, not below the client inside
-                        // that frame. Otherwise it intercepts clicks on inputs.
-                        let mut frame = w.id;
-                        for _ in 0..16 {
-                            let Ok(Ok(tree)) = self.x.conn.query_tree(frame).map(|c| c.reply())
-                            else {
-                                break;
-                            };
-                            if tree.parent == self.x.root || tree.parent == x11rb::NONE {
-                                break;
-                            }
-                            frame = tree.parent;
-                        }
-                        if let Some(catcher) = w.catcher {
-                            let _ = self.x.conn.configure_window(
-                                catcher,
-                                &ConfigureWindowAux::new()
-                                    .sibling(frame)
-                                    .stack_mode(StackMode::BELOW),
-                            );
-                            if let Some(backdrop) = w.backdrop {
-                                let _ = self.x.conn.configure_window(
-                                    backdrop,
-                                    &ConfigureWindowAux::new()
-                                        .sibling(catcher)
-                                        .stack_mode(StackMode::BELOW),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
             Event::ConfigureNotify(ev) => {
                 if ev.window == self.x.root {
                     self.screen_changed();
@@ -2200,6 +2330,7 @@ pub fn run<A: App>(app: A) -> R<()> {
         },
         kb: Keyboard::new(),
         wins: Vec::new(),
+        cached: Vec::new(),
         msgs: Vec::new(),
         windows_changed: false,
         quit: false,
@@ -2208,6 +2339,7 @@ pub fn run<A: App>(app: A) -> R<()> {
         hovered_window: None,
         tooltip: super::tooltip::Hover::default(),
         tooltip_win: None,
+        tooltip_cached: None,
     };
     en.sync_windows()?;
     let xfd = en.x.conn.stream().as_raw_fd();
@@ -2268,7 +2400,13 @@ pub fn run<A: App>(app: A) -> R<()> {
         }
     }
     en.hide_tooltip();
-    for w in std::mem::take(&mut en.wins) {
+    if let Some(w) = en.tooltip_cached.take() {
+        en.x.destroy(w);
+    }
+    for w in std::mem::take(&mut en.wins)
+        .into_iter()
+        .chain(std::mem::take(&mut en.cached))
+    {
         en.x.destroy(w);
     }
     let _ = en.x.conn.flush();
@@ -2460,6 +2598,244 @@ mod upload_tests {
     }
     #[test]
     #[ignore = "requires an isolated X server; run with --ignored --test-threads=1"]
+    fn popup_reuse_preserves_ids_input_and_fresh_first_frame() {
+        let mut en = Engine {
+            app: crate::views::ShellApp::new(),
+            x: X::connect().unwrap(),
+            cx: Ctx::default(),
+            kb: Keyboard::new(),
+            wins: vec![],
+            cached: vec![],
+            msgs: vec![],
+            windows_changed: false,
+            quit: false,
+            next_blink: None,
+            timers: vec![],
+            hovered_window: None,
+            tooltip: super::super::tooltip::Hover::default(),
+            tooltip_win: None,
+            tooltip_cached: None,
+        };
+        let observer = X::connect().unwrap();
+        for kind in [
+            WindowKind::Overlay {
+                rect: None,
+                close_on_outside: true,
+                click_through: false,
+            },
+            WindowKind::Overlay {
+                rect: None,
+                close_on_outside: false,
+                click_through: true,
+            },
+            WindowKind::Dialog { rect: None },
+        ] {
+            let spec = WindowSpec {
+                name: "reuse-test".into(),
+                kind,
+            };
+            let mut w = en.x.create::<crate::views::Msg>(&spec).unwrap();
+            let id = w.id;
+            let catcher = w.catcher;
+            for color in [31, 201] {
+                en.x.reopen(&mut w, spec.clone()).unwrap();
+                assert_eq!(w.id, id);
+                assert_eq!(w.catcher, catcher);
+                assert!(w.vs.hover.is_none());
+                assert!(w.vs.scroll.is_empty());
+                w.geom.w = 64;
+                w.geom.h = 48;
+                w.canvas = Pixmap::new(64, 48);
+                w.canvas
+                    .as_mut()
+                    .unwrap()
+                    .fill(tiny_skia::Color::from_rgba8(color, 113, 71, 255));
+                en.x.conn
+                    .configure_window(id, &ConfigureWindowAux::new().width(64).height(48))
+                    .unwrap();
+                en.x.upload(&mut w, None).unwrap();
+                let expected = w.buf.as_mut().unwrap().bytes().to_vec();
+                let image =
+                    en.x.conn
+                        .get_image(
+                            ImageFormat::Z_PIXMAP,
+                            w.surface.unwrap().0,
+                            0,
+                            0,
+                            64,
+                            48,
+                            u32::MAX,
+                        )
+                        .unwrap()
+                        .reply()
+                        .unwrap();
+                assert_eq!(image.data, expected);
+                en.x.map(&mut w).unwrap();
+                let image =
+                    en.x.conn
+                        .get_image(ImageFormat::Z_PIXMAP, id, 0, 0, 64, 48, u32::MAX)
+                        .unwrap()
+                        .reply()
+                        .unwrap();
+                assert_eq!(image.data, expected, "fresh pixels before any Expose");
+                assert!(
+                    en.x.conn
+                        .get_window_attributes(id)
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .override_redirect
+                );
+                if matches!(w.spec.kind, WindowKind::Dialog { .. }) {
+                    assert_eq!(
+                        en.x.conn.get_input_focus().unwrap().reply().unwrap().focus,
+                        id
+                    );
+                }
+                if catcher.is_some() {
+                    assert_eq!(
+                        observer
+                            .conn
+                            .grab_keyboard(
+                                false,
+                                observer.root,
+                                x11rb::CURRENT_TIME,
+                                GrabMode::ASYNC,
+                                GrabMode::ASYNC
+                            )
+                            .unwrap()
+                            .reply()
+                            .unwrap()
+                            .status,
+                        GrabStatus::ALREADY_GRABBED
+                    );
+                }
+                en.x.unmap(&mut w);
+                assert_eq!(
+                    en.x.conn
+                        .get_window_attributes(id)
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .map_state,
+                    MapState::UNMAPPED
+                );
+                assert_eq!(
+                    observer
+                        .conn
+                        .grab_keyboard(
+                            false,
+                            observer.root,
+                            x11rb::CURRENT_TIME,
+                            GrabMode::ASYNC,
+                            GrabMode::ASYNC
+                        )
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .status,
+                    GrabStatus::SUCCESS
+                );
+                observer.conn.ungrab_keyboard(x11rb::CURRENT_TIME).unwrap();
+                observer.conn.get_input_focus().unwrap().reply().unwrap();
+                w.vs.hover = Some(vec![1]);
+                w.vs.scroll.insert("old".into(), 70.0);
+                en.x.monitor = Rect {
+                    x: 120,
+                    y: 80,
+                    w: 700,
+                    h: 500,
+                };
+            }
+            if let Some(catcher) = catcher {
+                let g = en.x.conn.get_geometry(catcher).unwrap().reply().unwrap();
+                assert_eq!((g.x, g.y, g.width, g.height), (120, 80, 700, 500));
+            }
+            en.x.destroy(w);
+        }
+        // Exercise the actual cache, including eviction and release of SHM.
+        for n in 0..15 {
+            let mut w =
+                en.x.create::<crate::views::Msg>(&WindowSpec {
+                    name: format!("bounded-{n}"),
+                    kind: WindowKind::Overlay {
+                        rect: None,
+                        close_on_outside: false,
+                        click_through: true,
+                    },
+                })
+                .unwrap();
+            w.canvas = Pixmap::new(1, 1);
+            w.buf = Some(en.x.alloc_buf(4));
+            en.wins.push(w);
+            en.sync_windows().unwrap();
+            assert!(en.cached.len() <= 12);
+            assert!(en
+                .cached
+                .iter()
+                .all(|w| w.buf.is_none() && w.canvas.is_none()));
+        }
+        for side in ["left", "top"] {
+            let (result, _) = en.app.on_command(&["bar".into(), side.into()]);
+            result.unwrap();
+            for name in ["calendar", "app_launcher", "tray_menu", "wallpapers"] {
+                let mut ids = vec![];
+                for _ in 0..2 {
+                    let (result, _) = en.app.on_command(&["open".into(), name.into()]);
+                    result.unwrap();
+                    en.sync_windows().unwrap();
+                    let i = en.wins.iter().position(|w| w.spec.name == name).unwrap();
+                    en.render(i).unwrap();
+                    ids.push(en.wins[i].id);
+                    let (result, _) = en.app.on_command(&["close".into(), name.into()]);
+                    result.unwrap();
+                    en.sync_windows().unwrap();
+                }
+                assert_eq!(ids[0], ids[1]);
+            }
+        }
+        for topic in ["osd", "lock_osd", "notifications"] {
+            let name = if topic == "notifications" {
+                "notifications_popup"
+            } else {
+                topic
+            };
+            let mut ids = Vec::new();
+            for _ in 0..2 {
+                en.app.on_topic(
+                    topic,
+                    &serde_json::json!({"popups": [{"id": 1, "summary": "test"}]}),
+                );
+                en.sync_windows().unwrap();
+                let i = en.wins.iter().position(|w| w.spec.name == name).unwrap();
+                en.render(i).unwrap();
+                let w = &en.wins[i];
+                ids.push(w.id);
+                assert!(w.catcher.is_none());
+                assert!(w.previous_focus.is_none());
+                let shape =
+                    en.x.conn
+                        .shape_get_rectangles(w.id, shape::SK::INPUT)
+                        .unwrap()
+                        .reply()
+                        .unwrap();
+                assert!(!shape.rectangles.is_empty());
+                if topic == "notifications" {
+                    en.app.on_topic(topic, &serde_json::json!({"popups": []}));
+                } else {
+                    en.app.on_timer(topic);
+                }
+                en.sync_windows().unwrap();
+            }
+            assert_eq!(ids[0], ids[1]);
+        }
+        for w in en.wins.drain(..).chain(en.cached.drain(..)) {
+            en.x.destroy(w);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X server; run with --ignored --test-threads=1"]
     fn input_burst_keeps_every_edit_before_a_paint() {
         let x = X::connect().unwrap();
         let spec = WindowSpec {
@@ -2488,6 +2864,7 @@ mod upload_tests {
             cx: Ctx::default(),
             kb: Keyboard::new(),
             wins: vec![w],
+            cached: Vec::new(),
             msgs: Vec::new(),
             windows_changed: false,
             quit: false,
@@ -2496,6 +2873,7 @@ mod upload_tests {
             hovered_window: None,
             tooltip: super::super::tooltip::Hover::default(),
             tooltip_win: None,
+            tooltip_cached: None,
         };
         let setup = en.x.conn.setup();
         let first = setup.min_keycode;
@@ -2551,7 +2929,10 @@ mod upload_tests {
         w.need_paint = false;
         w.last_hash = Some(123);
         x.upload(&mut w, None).unwrap();
-        assert!(w.buf.is_none(), "no upload before the first Expose");
+        assert!(
+            w.buf.is_some(),
+            "the frame is ready before the first Expose"
+        );
         let ev = ExposeEvent {
             response_type: EXPOSE_EVENT,
             sequence: 0,
@@ -2626,7 +3007,6 @@ mod upload_tests {
         };
         let mut w = x.create::<()>(&spec).unwrap();
         x.map(&mut w).unwrap();
-        w.exposed = true;
         let tree = crate::ui::column::<()>(
             (0..30)
                 .map(|i| crate::ui::text(format!("Launcher item {i}")))

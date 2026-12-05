@@ -54,7 +54,7 @@ pub const POPUPS: &[&str] = &[
     "keyboard",
 ];
 
-/// Popups that need keyboard focus: managed dialogs.
+/// Popups that need keyboard focus and an explicit keyboard grab.
 const DIALOGS: &[&str] = &[
     "rog",
     "powermenu",
@@ -577,7 +577,7 @@ impl App for ShellApp {
                 },
             });
         }
-        // Full-screen ARGB canvas + SHM segment: only while a popup is shown.
+        // Hidden popups retain bounded server surfaces; client buffers exist only while shown.
         if self.has_notification_popups() {
             out.push(overlay("notifications_popup", false, true, None));
         }
