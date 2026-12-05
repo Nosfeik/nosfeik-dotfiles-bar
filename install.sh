@@ -486,7 +486,7 @@ if [ -z "$PROFILE" ]; then
         INTERACTIVE=1
         printf '\n  %snosfeik-dotfiles-bar%s\n' "$U_BOLD" "$U_OFF"
         menu_pick "¿Dónde lo instalas?" \
-            "vm       Kali en VirtualBox o VMware" \
+            "vm       Kali o Arch en VirtualBox o VMware" \
             "laptop   ROG Zephyrus G16 (AMD + NVIDIA)"
         case "$MENU_CHOICE" in
             0) PROFILE=vm ;;
@@ -755,7 +755,7 @@ install_pacman() {
         pacman-conf >"$WORK_DIR/pacman.base"
         sed -e '/^[[:space:]]*XferCommand[[:space:]]*=/d' \
             -e '/^[[:space:]]*DisableDownloadTimeout[[:space:]]*$/d' \
-            -e '/^[[:space:]]*\[options\][[:space:]]*$/a XferCommand = /usr/bin/curl -fL --connect-timeout 20 --max-time 1800 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 2 --retry-max-time 1800 -o %o %u' \
+            -e '/^[[:space:]]*\[options\][[:space:]]*$/a XferCommand = /usr/bin/curl -fsSL --connect-timeout 20 --max-time 1800 --speed-limit 1024 --speed-time 60 --retry 3 --retry-delay 2 --retry-max-time 1800 -o %o %u' \
             "$WORK_DIR/pacman.base" >"$conf"
         if ! have curl; then
             # Fresh Arch may only have libcurl. Bootstrap curl with pacman's
@@ -1120,7 +1120,9 @@ setup_vm_kitty_desktops() {
         dst="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$name"
         if [ "$PROFILE" = vm ] && [ "$VIRT" = oracle ]; then
             if [ ! -f "$src" ]; then
-                warn "$src not found; rerun install.sh after installing kitty"
+                if [ "$name" = kitty.desktop ]; then
+                    warn "No se encontró $src; vuelve a ejecutar install.sh después de instalar kitty"
+                fi
                 continue
             fi
             content=$(awk -v wrapper="$wrapper" '
@@ -1308,10 +1310,29 @@ check_display_manager() {
         dm=ly
     fi
     ensure_i3_session
+    # startx with an explicit client bypasses .xinitrc. Use plain startx so the
+    # same .xprofile read by ly and Kali's DM also reaches the tty session.
+    if { [ -e "$HOME/.xinitrc" ] || [ -L "$HOME/.xinitrc" ]; } &&
+            ! grep -qxF '# nosfeik-xinit: managed by install.sh' "$HOME/.xinitrc"; then
+        backup "$HOME/.xinitrc"
+    fi
+    # shellcheck disable=SC2016 # expanded by xinit, not the installer
+    write_file "$HOME/.xinitrc" '#!/bin/sh
+# nosfeik-xinit: managed by install.sh
+# Entorno compartido con las sesiones del gestor de login.
+# shellcheck source=/dev/null
+[ ! -f "$HOME/.xprofile" ] || . "$HOME/.xprofile"
+[ ! -f "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
+# Conserva los hooks de Arch (dbus, DISPLAY/XAUTHORITY para systemd de usuario).
+for hook in /etc/X11/xinit/xinitrc.d/*.sh; do
+    # shellcheck disable=SC1090
+    [ ! -r "$hook" ] || . "$hook"
+done
+exec i3'
     if [ -n "$dm" ]; then
         info "Display manager: $dm (kept). Pick the i3 session there."
     else
-        warn "No display manager enabled: log in on a tty and run 'startx /usr/bin/i3' (or enable gdm/sddm/lightdm/ly)"
+        warn "No hay gestor de login activo: entra en una tty y ejecuta 'startx' (o activa gdm/sddm/lightdm/ly)"
     fi
 }
 
@@ -1450,8 +1471,8 @@ set_login_shell() {
     run sudo usermod -s "$zsh" "$USER"
 }
 
-# Nautilus como explorador por defecto (Kali trae Thunar). Si ya elegiste otro
-# que no es Thunar/pcmanfm/etc. (por ejemplo abrir carpetas en kitty), se respeta.
+# Los handlers de terminal/apertura genérica pueden ser el fallback de xdg-mime,
+# pero no son exploradores. Conserva cualquier otro explorador ya elegido.
 default_file_manager() {
     # Existing VM installs may already have KWallet from Nautilus recommends.
     # Hide its launcher locally; do not uninstall packages the user may use.
@@ -1469,7 +1490,8 @@ Hidden=true"
     cur=$(xdg-mime query default inode/directory 2>/dev/null)
     case "$cur" in
         org.gnome.Nautilus.desktop) info "Nautilus is already the default file manager"; return ;;
-        ""|thunar*|Thunar*|pcmanfm*|caja*|nemo*|xfce4-file-manager*|exo-file-manager*) ;;
+        ""|kitty*.desktop|*Alacritty*.desktop|*alacritty*.desktop|foot*.desktop|*wezterm*.desktop|*WezTerm*.desktop| \
+        *terminal*.desktop|*Terminal*.desktop|*xterm*.desktop|*konsole*.desktop|exo-file-manager.desktop|xdg-open.desktop) ;;
         *) info "Keeping $cur as the default file manager"; return ;;
     esac
     info "Setting Nautilus as the default file manager"
@@ -1582,7 +1604,14 @@ elif [ "$DRY_RUN" -eq 1 ]; then info "Done (dry run: nothing was changed)."; els
 cat <<EOF
 
 Siguientes pasos
-  1. Cierra sesión (o reinicia) y entra a la sesión "i3" en la pantalla de login.
+EOF
+if [ "$DISTRO" = arch ]; then
+    printf '  1. Cierra sesión y vuelve a entrar (o reinicia) para activar el audio de PipeWire. En una instalación limpia, se recomienda reiniciar.\n'
+    printf '     Si tienes gestor de login, elige "i3"; desde una tty, ejecuta startx.\n'
+else
+    printf '  1. Cierra sesión (o reinicia) y entra a la sesión "i3" en la pantalla de login.\n'
+fi
+cat <<EOF
   2. Posición de la barra: Super+Shift+B la cambia (izquierda o arriba).
   3. Wallpapers: pon imágenes en $CONFIG_DIR/wallpapers y elige una con Super+coma.
   4. Consumo de memoria: ps -o rss,cmd -C aylur-shell
