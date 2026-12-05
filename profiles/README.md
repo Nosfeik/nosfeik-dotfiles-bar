@@ -31,6 +31,45 @@ en `~/.local/state/nosfeik-dotfiles-bar-backup-<fecha>/`); ver el README princip
 En la VM, `vbox-autofit` antes vivía en `~/.local/bin`; ahora el perfil lo llama desde
 `~/.config/i3-local/bin`.
 
+## GTK4 y kitty en VirtualBox
+
+`session-exec` aplica `vm/bin/session-env` a los lanzamientos de la barra, terminal
+y accesos directos del perfil. Se ejecuta **después** del inicio de IM del display
+manager: no exportamos `GTK_IM_MODULE` en `.xprofile`, porque eso puede impedir
+que `im-config` configure/inicie el IM. En VMware y laptop no cambia el entorno.
+En VirtualBox (`systemd-detect-virt = oracle`), sin un daemon IM del usuario
+(IBus, Fcitx, UIM, SCIM, Nimf, HIME o gcin), selecciona `GTK_IM_MODULE=simple`.
+Si el daemon está activo, conserva la selección y los módulos del usuario.
+No modifica `~/.xinputrc`, `/etc/environment`, Qt ni `XMODIFIERS`.
+
+La evidencia B-30/B-31 aísla el problema al contexto de entrada de GTK4: cambiar
+solo `GTK_IM_MODULE=simple` permite que Nautilus y pavucontrol mapeen. No contiene
+el valor original de la variable, los paquetes IM ni los procesos del guest;
+por eso no demuestra que falte `ibus-gtk4` ni identifica el archivo que lo impuso.
+La fuente probable es la configuración IM heredada de Kali: `im-config` lee
+`~/.xinputrc` (o autodetecta) desde `70im-config_launch`; GTK también puede tomar
+`Gtk/IMModule` de XSETTINGS si la variable está vacía.
+Fuentes: [im-config](https://browse.dgit.debian.org/im-config.git/tree/70im-config_launch)
+y [GTK4](https://docs.gtk.org/gtk4/running.html#gtk_im_module).
+Para precisar el origen en el guest, antes de aplicar el fallback, comprobar
+`env | grep -E 'IM_MODULE|XMODIFIERS'`, `pgrep -a -u "$(id -u)" -f 'ibus|fcitx'`,
+`im-config -m`, `~/.xinputrc`, `/etc/environment`, `/etc/default/im-config` y
+`dpkg -l 'ibus*' 'im-config'`. Un módulo GTK3 instalado no prueba que exista el de GTK4.
+
+Kitty usa `vm/bin/kitty`, que exporta `LIBGL_ALWAYS_SOFTWARE=1` antes de ejecutar
+`/usr/bin/kitty`, únicamente en VirtualBox. `session-exec` lo coloca en PATH para
+i3 y la barra (incluidos `.desktop` con `Terminal=true`). El instalador además
+crea overrides locales de `kitty.desktop` y `kitty-open.desktop` en VirtualBox,
+conservando argumentos, acciones y MIME del paquete: cubren incluso Exec absolutos.
+Al reinstalar con otro hipervisor o perfil retira solo sus overrides marcados.
+No se cambia picom (ya usa xrender) ni `cursor_trail`: B-41 sigue roto, B-42 con
+software se ve limpio. VMware también anuncia SVGA3D; se detecta el hipervisor,
+no el nombre del renderer. Cerrar sesión y volver a entrar después de instalar.
+
+Prueba sin servidor gráfico: `bash tests/vm-graphics.sh`. La validación visual
+pendiente en el guest es repetir B-30/B-40 desde Super+Return y el launcher,
+y comprobar un inicio con IBus activo para verificar el método de entrada.
+
 Paquetes extra de la laptop: `xss-lock xsettingsd i3lock xorg-xinput xorg-xset asusctl
 brightnessctl python`.
 
