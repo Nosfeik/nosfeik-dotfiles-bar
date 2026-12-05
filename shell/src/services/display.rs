@@ -1,13 +1,14 @@
 //! VM resolution menu. Modes and the current mode are read with RandR
-//! (events, no polling); changing it runs `xrandr`. When the screen size
+//! (events, no polling); VM changes use `vm-resolution`. When the screen size
 //! changes (from here or from VirtualBox's auto-resize) the wallpaper is
 //! repainted and a screen event asks the UI to reposition its windows and
 //! refresh i3 gaps. Window recreation and full-screen expose belong to UI.
 
 use super::{util, wallpaper};
 use serde_json::json;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use x11rb::connection::Connection;
@@ -41,48 +42,100 @@ fn fixed_file() -> Option<std::path::PathBuf> {
         .map(|h| std::path::PathBuf::from(h).join(".config/i3-local/resolution"))
 }
 
-fn fixed_mode() -> Option<String> {
-    let s = std::fs::read_to_string(fixed_file()?).ok()?;
-    let s = s.trim();
-    (!s.is_empty()).then(|| s.to_owned())
+/// Match `vm-resolution status` (`test -s`), without starting a process.
+fn auto_enabled(file: &Path) -> bool {
+    !file.metadata().is_ok_and(|m| m.len() > 0)
 }
 
-fn set_fixed(mode: Option<&str>) {
-    let Some(f) = fixed_file() else { return };
-    match mode {
+fn set_fixed(file: &Path, mode: Option<&str>) -> Result<(), String> {
+    let result = match mode {
         Some(m) => {
-            if let Some(d) = f.parent() {
-                let _ = std::fs::create_dir_all(d);
+            if let Some(d) = file.parent() {
+                std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
-            let _ = std::fs::write(&f, format!("{m}\n"));
+            std::fs::write(file, format!("{m}\n"))
         }
-        None => {
-            let _ = std::fs::remove_file(&f);
+        None => match std::fs::remove_file(file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        },
+    };
+    result.map_err(|e| format!("display: {}: {e}", file.display()))
+}
+
+fn vm_hardware(product: &str, vendor: &str) -> bool {
+    [product, vendor].iter().any(|s| {
+        let s = s.to_ascii_lowercase();
+        s.contains("virtualbox") || s.contains("vmware") || s.contains("innotek")
+    })
+}
+
+fn in_vm() -> bool {
+    static VM: OnceLock<bool> = OnceLock::new();
+    *VM.get_or_init(|| {
+        let dmi = Path::new("/sys/class/dmi/id");
+        vm_hardware(
+            &std::fs::read_to_string(dmi.join("product_name")).unwrap_or_default(),
+            &std::fs::read_to_string(dmi.join("sys_vendor")).unwrap_or_default(),
+        )
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Policy<'a> {
+    Auto,
+    Fixed(Option<&'a str>),
+}
+
+/// Script completion precedes publication, including when RandR emits no event.
+/// Only old installs without the script use the direct file/xrandr fallback.
+fn apply_policy(
+    file: &Path,
+    output: &str,
+    current: Option<&str>,
+    policy: Policy<'_>,
+    mut run: impl FnMut(&Path, &[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    let script = file
+        .parent()
+        .ok_or("display: no config directory")?
+        .join("bin/vm-resolution");
+    if script.is_file() {
+        return match policy {
+            Policy::Auto => run(&script, &["auto"]),
+            Policy::Fixed(None) => run(&script, &["fixed"]),
+            Policy::Fixed(Some(mode)) => run(&script, &["fixed", mode]),
+        };
+    }
+    match policy {
+        Policy::Auto => {
+            set_fixed(file, None)?;
+            run(Path::new("xrandr"), &["--output", output, "--preferred"])
+        }
+        Policy::Fixed(mode) => {
+            let mode = mode.or(current).ok_or("display: no current mode")?;
+            set_fixed(file, Some(mode))?;
+            if matches!(policy, Policy::Fixed(Some(_))) {
+                run(Path::new("xrandr"), &["--output", output, "--mode", mode])?;
+            }
+            Ok(())
         }
     }
 }
 
-fn vboxclient_available() -> bool {
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).any(|d| d.join("VBoxClient").is_file()))
-        .unwrap_or(false)
-}
-
-/// PIDs of running `VBoxClient --vmsvga` (the auto-resize service), from /proc.
-fn vmsvga_pids() -> Vec<i32> {
-    std::fs::read_dir("/proc")
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-                .filter(|pid| {
-                    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-                    let args: Vec<&[u8]> = cmd.split(|b| *b == 0).collect();
-                    args.first().is_some_and(|a| a.ends_with(b"VBoxClient"))
-                        && args.iter().any(|a| *a == b"--vmsvga" || *a == b"--display")
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+fn change_policy(output: &str, current: Option<&str>, policy: Policy<'_>) -> Result<(), String> {
+    let file = fixed_file().ok_or("display: HOME not set")?;
+    apply_policy(&file, output, current, policy, |program, args| {
+        let status = std::process::Command::new(program)
+            .args(args)
+            .status()
+            .map_err(|e| format!("display: {}: {e}", program.display()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("display: {}: {status}", program.display()))
+        }
+    })
 }
 
 fn read(conn: &impl Connection, root: u32) -> Option<State> {
@@ -177,6 +230,137 @@ fn retain_modes(modes: &mut Vec<Mode>, current: (u16, u16), preferred: &[(u16, u
 mod tests {
     use super::*;
 
+    struct Config(std::path::PathBuf);
+
+    impl Config {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "aylur-display-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn file(&self) -> std::path::PathBuf {
+            self.0.join("resolution")
+        }
+    }
+
+    impl Drop for Config {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn auto_state_matches_script_status_without_clients() {
+        let config = Config::new();
+        let file = config.file();
+        assert!(auto_enabled(&file));
+        std::fs::write(&file, "").unwrap();
+        assert!(auto_enabled(&file));
+        for contents in ["1920x1200\n", " \n", "custom-mode"] {
+            std::fs::write(&file, contents).unwrap();
+            assert!(!auto_enabled(&file));
+        }
+        set_fixed(&file, None).unwrap();
+        assert!(auto_enabled(&file));
+    }
+
+    #[test]
+    fn toggle_hardware_includes_both_guests_and_excludes_laptop() {
+        assert!(vm_hardware("VirtualBox\n", "Oracle Corporation"));
+        assert!(vm_hardware("", "innotek GmbH"));
+        assert!(vm_hardware("VMware Virtual Platform", "VMware, Inc."));
+        assert!(!vm_hardware("ROG Zephyrus G14", "ASUSTeK COMPUTER INC."));
+        assert!(!vm_hardware("", ""));
+    }
+
+    #[test]
+    fn installed_script_handles_auto_current_and_selected_mode() {
+        let config = Config::new();
+        let script = config.0.join("bin/vm-resolution");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "fixture").unwrap();
+        for (policy, expected) in [
+            (Policy::Auto, vec!["auto"]),
+            (Policy::Fixed(None), vec!["fixed"]),
+            (Policy::Fixed(Some("1920x1200")), vec!["fixed", "1920x1200"]),
+        ] {
+            let mut calls = 0;
+            apply_policy(
+                &config.file(),
+                "Virtual-1",
+                None,
+                policy,
+                |program, args| {
+                    assert_eq!(program, script);
+                    assert_eq!(args, expected);
+                    calls += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(calls, 1);
+            assert!(!config.file().exists());
+        }
+        // A broken installed script must surface its error, not alter policy.
+        set_fixed(&config.file(), Some("custom-mode")).unwrap();
+        let result = apply_policy(&config.file(), "Virtual-1", None, Policy::Auto, |_, _| {
+            Err("script failed".into())
+        });
+        assert_eq!(result, Err("script failed".into()));
+        assert!(!auto_enabled(&config.file()));
+    }
+
+    #[test]
+    fn old_install_fallback_persists_current_selects_mode_and_clears_fixed() {
+        let config = Config::new();
+        let file = config.file();
+        // Current mode need not be in the menu's shortened list.
+        apply_policy(
+            &file,
+            "Virtual1",
+            Some("custom-current"),
+            Policy::Fixed(None),
+            |_, _| panic!("freezing current mode requires no xrandr"),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "custom-current\n");
+        assert!(!auto_enabled(&file));
+        apply_policy(
+            &file,
+            "Virtual1",
+            None,
+            Policy::Fixed(Some("1920x1200")),
+            |program, args| {
+                assert_eq!(program, Path::new("xrandr"));
+                assert_eq!(args, ["--output", "Virtual1", "--mode", "1920x1200"]);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "1920x1200\n");
+        apply_policy(&file, "Virtual1", None, Policy::Auto, |program, args| {
+            assert_eq!(program, Path::new("xrandr"));
+            assert_eq!(args, ["--output", "Virtual1", "--preferred"]);
+            assert!(!file.exists());
+            Ok(())
+        })
+        .unwrap();
+        assert!(auto_enabled(&file));
+        assert!(
+            apply_policy(&file, "Virtual1", None, Policy::Fixed(None), |_, _| panic!(
+                "missing current mode"
+            ))
+            .is_err()
+        );
+        assert!(auto_enabled(&file));
+    }
+
     #[test]
     fn mode_limit_keeps_small_current_and_preferred_in_area_order() {
         let mut modes: Vec<_> = (1..=25)
@@ -234,19 +418,14 @@ fn publish() {
         })
         .collect();
     drop(guard);
-    let vbox = vboxclient_available();
-    let enabled = if vbox {
-        !vmsvga_pids().is_empty()
-    } else {
-        fixed_mode().is_none()
-    };
+    let enabled = fixed_file().is_none_or(|f| auto_enabled(&f));
     crate::bus::publish(
         "display",
         &json!({
             "output": output,
             "current": format!("{} × {}", size.0, size.1),
             "modes": modes,
-            "auto": { "available": !output.is_empty(), "enabled": enabled },
+            "auto": { "available": in_vm() && !output.is_empty(), "enabled": enabled },
         }),
     );
 }
@@ -333,12 +512,19 @@ pub fn command(args: &[&str]) -> Result<(), String> {
                     st.modes.get(i).cloned().ok_or("display: no such mode")?,
                 )
             };
-            set_fixed(Some(&mode.name));
-            util::spawn("xrandr", &["--output", &output, "--mode", &mode.name])
+            if in_vm() {
+                change_policy(&output, None, Policy::Fixed(Some(&mode.name)))?;
+                publish();
+                Ok(())
+            } else {
+                // Keep the laptop's resolution selection behavior.
+                if let Some(file) = fixed_file() {
+                    set_fixed(&file, Some(&mode.name))?;
+                }
+                util::spawn("xrandr", &["--output", &output, "--mode", &mode.name])
+            }
         }
-        ["auto-toggle"] if !vboxclient_available() => {
-            // VMware (or VirtualBox without VBoxClient): "auto" means no
-            // fixed resolution, so vbox-autofit follows the window again.
+        ["auto-toggle"] if in_vm() => {
             let (output, current) = {
                 let guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
                 let st = guard.as_ref().ok_or("display: RandR not available")?;
@@ -349,31 +535,14 @@ pub fn command(args: &[&str]) -> Result<(), String> {
                     .map(|m| m.name.clone());
                 (st.output.clone(), cur)
             };
-            if fixed_mode().is_some() {
-                set_fixed(None);
-                util::spawn("xrandr", &["--output", &output, "--preferred"])?;
-            } else if let Some(cur) = current {
-                set_fixed(Some(&cur));
-            }
-            thread::spawn(|| {
-                thread::sleep(Duration::from_millis(500));
-                publish();
-            });
-            Ok(())
-        }
-        ["auto-toggle"] => {
-            let pids = vmsvga_pids();
-            if pids.is_empty() {
-                util::spawn("VBoxClient", &["--vmsvga"])?;
+            let file = fixed_file().ok_or("display: HOME not set")?;
+            let policy = if auto_enabled(&file) {
+                Policy::Fixed(None)
             } else {
-                for pid in pids {
-                    unsafe { libc::kill(pid, libc::SIGTERM) };
-                }
-            }
-            thread::spawn(|| {
-                thread::sleep(Duration::from_millis(500));
-                publish();
-            });
+                Policy::Auto
+            };
+            change_policy(&output, current.as_deref(), policy)?;
+            publish();
             Ok(())
         }
         _ => Err("display: expected set INDEX | auto-toggle".into()),
