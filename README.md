@@ -114,6 +114,15 @@ En **VMware** uso su Full Screen (`Ctrl+Alt+Enter`): llena la pantalla sin menú
 El fullscreen de i3 deja todo eso encima. Con Tools, Super va al guest con el mouse dentro de
 la consola y al host al salir; `Ctrl+Alt` suelta el teclado sin mover el mouse.
 
+Si la consola de VMware se queda negra o con pedazos de otras ventanas (pasa sobre todo si la VM
+arranca directo en Full Screen), es el render Vulkan de VMware: en el log sale
+`vkAcquireNextImageKHR() failed` y ya no se recupera. Con OpenGL no pasa; en el `.vmx`, con la VM apagada:
+
+```
+mks.enableVulkanRenderer = "FALSE"
+mks.enableGLRenderer = "TRUE"
+```
+
 En **VirtualBox** uso escalado (`Host+C`, Host normalmente es Ctrl derecho), o fullscreen de i3
 (`Super+F`; en passthrough, `Ctrl+Alt+F`) con la mini-toolbar apagada:
 
