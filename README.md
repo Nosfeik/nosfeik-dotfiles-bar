@@ -121,9 +121,12 @@ En **VirtualBox** uso escalado (`Host+C`, Host normalmente es Ctrl derecho), o f
 VBoxManage setextradata global GUI/ShowMiniToolBar false
 ```
 
-`Host+F` con la mini-toolbar puede dejar todo negro: i3 pone esa ventana en fullscreen y oculta
-la de la máquina (prueba 6c). Sin mini-toolbar, `Host+F` quita menú/status y el fullscreen de i3
-termina de llenar la pantalla. Opcional, para que VBox no agarre el teclado apenas recibe foco:
+`Host+F` con la mini-toolbar deja todo negro: i3 pone esa ventana en fullscreen y oculta
+la de la máquina. Sin mini-toolbar, `Host+F` ya llena la pantalla bien.
+
+Para que Super+N cambie de workspace con el mouse fuera de la VM, VBox no debe agarrar el
+teclado apenas recibe el foco (con AutoCapture prendido, que es el default, se lo queda hasta
+que lo sueltas con Host):
 
 ```sh
 VBoxManage setextradata global GUI/Input/AutoCapture false
