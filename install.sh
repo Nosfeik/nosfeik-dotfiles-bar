@@ -921,6 +921,31 @@ set_login_shell() {
     run sudo usermod -s "$zsh" "$USER"
 }
 
+# El paquete burpsuite de Kali solo trae el comando; el acceso directo viene en
+# kali-menu, que no instalamos. Sin .desktop no sale en el launcher.
+burp_desktop_entry() {
+    local jar=/usr/share/burpsuite/burpsuite.jar f
+    have burpsuite || return 0
+    for f in /usr/share/applications/*.desktop "$HOME"/.local/share/applications/*.desktop; do
+        [ -f "$f" ] && [ "$(basename "$f")" != burpsuite.desktop ] && grep -qi '^Exec=.*burpsuite' "$f" && return 0
+    done
+    local icon="$HOME/.local/share/icons/hicolor/64x64/apps/burpsuite.png"
+    if [ -f "$jar" ] && [ ! -f "$icon" ] && have unzip; then
+        run mkdir -p "$(dirname "$icon")"
+        [ "$DRY_RUN" -eq 1 ] || unzip -p "$jar" resources/Media/icon64community.png >"$icon" 2>/dev/null || rm -f "$icon"
+    fi
+    write_file "$HOME/.local/share/applications/burpsuite.desktop" "[Desktop Entry]
+Type=Application
+Name=Burp Suite
+GenericName=Web proxy
+Comment=Pentesting de aplicaciones web
+Exec=burpsuite
+Icon=$([ -f "$icon" ] && echo "$icon" || echo burpsuite)
+Terminal=false
+Categories=Development;Security;
+StartupWMClass=burp-StartBurp"
+}
+
 # ------------------------------------------------------------ main
 if [ "$DO_PACKAGES" -eq 1 ]; then
     case "$DISTRO" in
@@ -948,6 +973,7 @@ install_kora_pgrey
 install_p10k
 
 link_configs
+burp_desktop_entry
 set_login_shell
 setup_wallpapers
 
