@@ -13,8 +13,19 @@
 # Options:
 #   --no-packages   skip apt/pacman (packages already installed); --no-apt is an alias
 #   --no-ly         Kali: keep the current login manager instead of ly
+#   --no-fonts      skip the Nerd Fonts and Phosphor
+#   --no-themes     skip the GTK theme and icons (adw-gtk3, kora-pgrey)
+#   --no-terminal   skip zsh, powerlevel10k, lsd and bat
+#   --no-nautilus   keep the current file manager
+#   --no-gpu-guard  laptop: skip gpu-primary-guard
+#   -y, --yes       no menus: install everything that is not turned off by a flag
+#   --plain         plain line-by-line output instead of the checklist with progress
 #   --dry-run       print every action without doing anything
 #   -h, --help      this help
+#
+# Without a profile flag, in a terminal, it shows a menu to pick the profile
+# and a checklist of components. The output of each step goes to
+# ~/.local/state/nosfeik-dotfiles-bar/install.log.
 #
 # Idempotent: run it again after `git pull` to rebuild and relink. Run it as
 # your normal user; sudo is used for packages, /usr/local/bin and /etc.
@@ -40,7 +51,16 @@ PROFILE=""
 DISTRO=""
 DO_PACKAGES=1
 DO_LY=1
+DO_FONTS=1
+DO_THEMES=1
+DO_TERMINAL=1
+DO_NAUTILUS=1
+DO_GPU_GUARD=1
+ASSUME_YES=0
+PLAIN=0
 DRY_RUN=0
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/nosfeik-dotfiles-bar"
+LOG="$LOG_DIR/install-$STAMP.log"
 
 if [ -t 1 ]; then
     C_RED=$'\033[1;31m' C_BLUE=$'\033[1;34m' C_YELLOW=$'\033[1;33m' C_DIM=$'\033[2m' C_OFF=$'\033[0m'
@@ -67,6 +87,13 @@ for arg in "$@"; do
         --arch) set_once DISTRO arch "$arg" ;;
         --no-packages|--no-apt) DO_PACKAGES=0 ;;
         --no-ly) DO_LY=0 ;;
+        --no-fonts) DO_FONTS=0 ;;
+        --no-themes) DO_THEMES=0 ;;
+        --no-terminal) DO_TERMINAL=0 ;;
+        --no-nautilus) DO_NAUTILUS=0 ;;
+        --no-gpu-guard) DO_GPU_GUARD=0 ;;
+        -y|--yes) ASSUME_YES=1 ;;
+        --plain) PLAIN=1 ;;
         --dry-run) DRY_RUN=1 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown option: $arg" ;;
@@ -154,21 +181,186 @@ ask() { # <question> <default y|n>
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# ------------------------------------------------------------ interfaz
+# Menú con flechas, checklist de componentes y lista de pasos con spinner y ✓
+# (como lazy.nvim en NvChad). Solo con terminal: con --plain, --dry-run o la
+# salida redirigida, todo sale línea por línea como siempre.
+U_GREEN=$'\033[32m' U_RED=$'\033[31m' U_YELLOW=$'\033[33m' U_DIM=$'\033[2m' U_BOLD=$'\033[1m' U_OFF=$'\033[0m'
+SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+UI=0
+STEP_PID=""
+SUDO_KEEP=""
+KEY=""
+MENU_CHOICE=0
+
+term_cols() {
+    local c
+    c=$(stty size </dev/tty 2>/dev/null | cut -d' ' -f2)
+    echo "${c:-80}"
+}
+
+read_key() { # deja en KEY: up | down | space | enter | quit | other
+    local k="" k2=""
+    IFS= read -rsn1 k </dev/tty || { KEY=quit; return; }
+    if [ "$k" = $'\033' ]; then
+        IFS= read -rsn2 -t 0.05 k2 </dev/tty || true
+    fi
+    case "$k$k2" in
+        $'\033[A'|k|K) KEY=up ;;
+        $'\033[B'|j|J) KEY=down ;;
+        ' ') KEY=space ;;
+        '') KEY=enter ;;
+        q|Q|$'\033') KEY=quit ;;
+        *) KEY=other ;;
+    esac
+}
+
+ui_quit() {
+    printf '\033[?25h\n'
+    exit 1
+}
+
+# <título> <opción>...: deja el índice elegido en MENU_CHOICE.
+menu_pick() {
+    local title="$1"
+    shift
+    local opts=("$@") n=$# sel=0 i
+    printf '\n  %s%s%s\n\n' "$U_BOLD" "$title" "$U_OFF"
+    printf '\033[?25l'
+    while :; do
+        for i in "${!opts[@]}"; do
+            if [ "$i" -eq "$sel" ]; then
+                printf '\033[K  %s❯ %s%s\n' "$U_BOLD" "${opts[i]}" "$U_OFF"
+            else
+                printf '\033[K    %s%s%s\n' "$U_DIM" "${opts[i]}" "$U_OFF"
+            fi
+        done
+        printf '\033[K\n\033[K  %s↑/↓ mover · enter elegir · q salir%s\n' "$U_DIM" "$U_OFF"
+        read_key
+        case "$KEY" in
+            up) sel=$(((sel + n - 1) % n)) ;;
+            down) sel=$(((sel + 1) % n)) ;;
+            enter) break ;;
+            quit) ui_quit ;;
+        esac
+        printf '\033[%dA' $((n + 2))
+    done
+    printf '\033[?25h'
+    MENU_CHOICE=$sel
+}
+
+# <título> "VAR|Etiqueta|descripción"...: espacio cambia la variable DO_* (0/1).
+checklist() {
+    local title="$1"
+    shift
+    local items=("$@") n=$# sel=0 i var label desc mark
+    printf '\n  %s%s%s\n\n' "$U_BOLD" "$title" "$U_OFF"
+    printf '\033[?25l'
+    while :; do
+        for i in "${!items[@]}"; do
+            IFS='|' read -r var label desc <<<"${items[i]}"
+            if [ "${!var}" -eq 1 ]; then mark="${U_GREEN}[x]${U_OFF}"; else mark="${U_DIM}[ ]${U_OFF}"; fi
+            if [ "$i" -eq "$sel" ]; then
+                printf '\033[K  %s❯%s %s %s%s%s  %s%s%s\n' "$U_BOLD" "$U_OFF" "$mark" "$U_BOLD" "$label" "$U_OFF" "$U_DIM" "$desc" "$U_OFF"
+            else
+                printf '\033[K    %s %s\n' "$mark" "$label"
+            fi
+        done
+        printf '\033[K\n\033[K  %s↑/↓ mover · espacio marcar · enter instalar · q salir%s\n' "$U_DIM" "$U_OFF"
+        read_key
+        case "$KEY" in
+            up) sel=$(((sel + n - 1) % n)) ;;
+            down) sel=$(((sel + 1) % n)) ;;
+            space)
+                IFS='|' read -r var label desc <<<"${items[sel]}"
+                printf -v "$var" '%s' $((1 - ${!var}))
+                ;;
+            enter) break ;;
+            quit) ui_quit ;;
+        esac
+        printf '\033[%dA' $((n + 2))
+    done
+    printf '\033[?25h'
+}
+
+fmt_secs() {
+    if [ "$1" -ge 60 ]; then printf '%dm %02ds' $(($1 / 60)) $(($1 % 60)); else printf '%ds' "$1"; fi
+}
+
+# Última línea con texto del log (sin colores ni \r de las barras de progreso).
+last_log_line() {
+    tail -c 800 "$LOG" 2>/dev/null | tr '\r' '\n' | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
+        | grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//' || true
+}
+
+# <etiqueta> <comando> [args...]: con UI corre el paso en segundo plano con su
+# salida al log, muestra spinner, tiempo y la última línea del log, y al final
+# ✓ con sus avisos o ✗ con las últimas líneas del log.
+step() {
+    local label="$1"
+    shift
+    if [ "$UI" -eq 0 ]; then
+        "$@"
+        return
+    fi
+    local start=$SECONDS from i=0 cols rc line room
+    from=$(($(wc -l <"$LOG") + 1))
+    printf '\n== %s ==\n' "$label" >>"$LOG"
+    ("$@") >>"$LOG" 2>&1 </dev/null &
+    STEP_PID=$!
+    cols=$(term_cols)
+    printf '\033[?25l'
+    while kill -0 "$STEP_PID" 2>/dev/null; do
+        line=$(last_log_line)
+        room=$((cols - ${#label} - 18))
+        if [ "$room" -gt 10 ]; then line="${line:0:room}"; else line=""; fi
+        printf '\r\033[K  %s %s  %s%s  %s%s' "${SPIN[i % 10]}" "$label" "$U_DIM" \
+            "$(fmt_secs $((SECONDS - start)))" "$line" "$U_OFF"
+        i=$((i + 1))
+        sleep 0.1
+    done
+    if wait "$STEP_PID"; then rc=0; else rc=$?; fi
+    STEP_PID=""
+    if [ "$rc" -eq 0 ]; then
+        printf '\r\033[K  %s✓%s %s  %s%s%s\n' "$U_GREEN" "$U_OFF" "$label" "$U_DIM" \
+            "$(fmt_secs $((SECONDS - start)))" "$U_OFF"
+        tail -n +"$from" "$LOG" | sed -n 's/^!! //p' | while IFS= read -r line; do
+            printf '    %s! %s%s\n' "$U_YELLOW" "$line" "$U_OFF"
+        done
+    else
+        printf '\r\033[K  %s✗%s %s\n\n' "$U_RED" "$U_OFF" "$label"
+        tail -n +"$from" "$LOG" | tail -n 20 | sed 's/^/    /'
+        printf '\n  Log completo: %s\n' "$LOG"
+        exit "$rc"
+    fi
+}
+
+ui_cleanup() {
+    if [ -n "$STEP_PID" ]; then kill "$STEP_PID" 2>/dev/null || true; fi
+    if [ -n "$SUDO_KEEP" ]; then kill "$SUDO_KEEP" 2>/dev/null || true; fi
+    if [ "$UI" -eq 1 ]; then printf '\033[?25h'; fi
+}
+trap ui_cleanup EXIT
+trap 'printf "\n"; exit 130' INT
+
 # ------------------------------------------------------------ profile and distro
 if [ "$(id -u)" -eq 0 ]; then
     die "Run this script as your normal user (it calls sudo when needed)."
 fi
 
+INTERACTIVE=0
+WANT_UI=0
+if [ -t 1 ] && [ "$PLAIN" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then WANT_UI=1; fi
 if [ -z "$PROFILE" ]; then
-    if [ -t 0 ]; then
-        echo "Which profile?"
-        echo "  1) vm      Kali in VirtualBox/VMware"
-        echo "  2) laptop  ROG Zephyrus G16 (AMD + NVIDIA)"
-        read -r -p "Profile [1/2]: " reply
-        case "$reply" in
-            1|vm) PROFILE=vm ;;
-            2|laptop) PROFILE=laptop ;;
-            *) die "no profile chosen" ;;
+    if [ -t 0 ] && [ -t 1 ]; then
+        INTERACTIVE=1
+        printf '\n  %snosfeik-dotfiles-bar%s\n' "$U_BOLD" "$U_OFF"
+        menu_pick "¿Dónde lo instalas?" \
+            "vm       Kali en VirtualBox o VMware" \
+            "laptop   ROG Zephyrus G16 (AMD + NVIDIA)"
+        case "$MENU_CHOICE" in
+            0) PROFILE=vm ;;
+            1) PROFILE=laptop ;;
         esac
     else
         usage >&2
@@ -184,10 +376,41 @@ if [ -z "$DISTRO" ]; then
         *" arch "*) DISTRO=arch ;;
         *) die "could not detect the distro (/etc/os-release: '$os_id'): pass --kali or --arch" ;;
     esac
-    info "Detected distro: $DISTRO"
+    [ "$WANT_UI" -eq 1 ] || info "Detected distro: $DISTRO"
 fi
 if [ "$DISTRO" = arch ] && [ "$DO_LY" -eq 0 ]; then
     info "--no-ly has no effect on Arch (ly is never installed there)"
+fi
+
+if [ "$INTERACTIVE" -eq 1 ] && [ "$ASSUME_YES" -eq 0 ]; then
+    items=(
+        "DO_PACKAGES|Paquetes del sistema|$([ "$DISTRO" = kali ] && echo apt || echo 'pacman --needed, sin -Syu')"
+        "DO_FONTS|Fuentes|Nerd Fonts y Phosphor (los íconos de la barra)"
+        "DO_THEMES|Tema GTK e íconos|adw-gtk3 y kora-pgrey"
+        "DO_TERMINAL|Terminal|zsh, powerlevel10k, lsd y bat"
+        "DO_NAUTILUS|Nautilus|explorador de archivos por defecto"
+    )
+    [ "$DISTRO" = kali ] && items+=("DO_LY|ly|pantalla de login (se compila con Zig)")
+    [ "$PROFILE" = laptop ] && items+=("DO_GPU_GUARD|gpu-primary-guard|Xorg en la GPU AMD al arrancar")
+    checklist "¿Qué instalo? La barra, i3, picom y sus configs van siempre." "${items[@]}"
+fi
+
+# Checklist con progreso: hace falta una terminal y que no sea --plain/--dry-run.
+if [ "$WANT_UI" -eq 1 ]; then
+    UI=1
+    # La salida de los pasos va al log: sin colores ahí.
+    C_RED="" C_BLUE="" C_YELLOW="" C_DIM="" C_OFF=""
+    mkdir -p "$LOG_DIR"
+    : >"$LOG"
+    ln -sfn "$LOG" "$LOG_DIR/install.log"
+    # sudo una sola vez antes de los pasos (su salida está oculta) y se mantiene
+    # vivo mientras corre el instalador.
+    if ! sudo -n true 2>/dev/null; then
+        printf '\n  %sAlgunos pasos usan sudo:%s\n' "$U_DIM" "$U_OFF"
+        sudo -v || die "sudo is needed"
+    fi
+    (while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null || true; sleep 30; done) &
+    SUDO_KEEP=$!
 fi
 
 PROFILE_DIR="$REPO/profiles/$PROFILE"
@@ -195,7 +418,7 @@ PROFILE_DIR="$REPO/profiles/$PROFILE"
 # Bar colors (theme-mono, kitty, zsh, lsd, GTK, icons) shared by both profiles.
 COMMON_DIR="$REPO/profiles/common"
 VIRT="$(systemd-detect-virt 2>/dev/null || true)"
-info "Profile: $PROFILE, distro: $DISTRO, virtualization: ${VIRT:-none}$([ "$DRY_RUN" -eq 1 ] && echo ', DRY RUN')"
+[ "$WANT_UI" -eq 1 ] || info "Profile: $PROFILE, distro: $DISTRO, virtualization: ${VIRT:-none}$([ "$DRY_RUN" -eq 1 ] && echo ', DRY RUN')"
 
 # Both an AMD iGPU and an NVIDIA dGPU (PCI class 0x03xx = display controllers).
 hybrid_amd_nvidia() {
@@ -253,8 +476,18 @@ APT_THEME=(xsettingsd libglib2.0-bin dconf-gsettings-backend gsettings-desktop-s
 
 apt_has() { [ -n "$(apt-cache madison "$1" 2>/dev/null)" ]; }
 
+# Lista sin nautilus cuando está desmarcado en el checklist (--no-nautilus).
+without_nautilus() {
+    local p
+    for p in "$@"; do
+        [ "$DO_NAUTILUS" -eq 0 ] && [ "$p" = nautilus ] && continue
+        printf '%s\n' "$p"
+    done
+}
+
 install_apt() {
-    local pkgs=("${APT_PACKAGES[@]}" "${APT_THEME[@]}") p
+    local pkgs p
+    mapfile -t pkgs < <(without_nautilus "${APT_PACKAGES[@]}" "${APT_THEME[@]}")
     [ "$DO_LY" -eq 1 ] && pkgs+=("${APT_LY[@]}")
     [ "$PROFILE" = laptop ] && pkgs+=("${APT_LAPTOP[@]}")
     info "Installing packages with apt"
@@ -341,7 +574,8 @@ PACMAN_THEME=(xsettingsd adw-gtk-theme lsd dconf gsettings-desktop-schemas
     xdg-desktop-portal xdg-desktop-portal-gtk)
 
 install_pacman() {
-    local pkgs=("${PACMAN_PACKAGES[@]}" "${PACMAN_THEME[@]}")
+    local pkgs
+    mapfile -t pkgs < <(without_nautilus "${PACMAN_PACKAGES[@]}" "${PACMAN_THEME[@]}")
     [ "$PROFILE" = laptop ] && pkgs+=("${PACMAN_LAPTOP[@]}")
     [ "$PROFILE" = vm ] && pkgs+=(papirus-icon-theme)
     # rust and rustup conflict: keep whichever provides cargo already.
@@ -646,22 +880,24 @@ link_configs() {
     link "$COMMON_DIR/shell" "$CONFIG_DIR/i3-local/shell"
     # zsh, powerlevel10k, bat y lsd. Lo personal de cada máquina va en
     # ~/.zshrc.local (no está en el repo); se crea vacío si no existe.
-    link "$COMMON_DIR/shell/zshrc" "$HOME/.zshrc"
-    link "$COMMON_DIR/shell/p10k.zsh" "$HOME/.p10k.zsh"
-    if [ ! -e "$HOME/.zshrc.local" ]; then
-        if [ "$DRY_RUN" -eq 1 ]; then
-            dry
-            printf 'write %s\n' "$HOME/.zshrc.local"
-        else
-            printf '# Lo personal de esta máquina (PATH, alias, llaves). No está en el repo.\n' >"$HOME/.zshrc.local"
-            chmod 600 "$HOME/.zshrc.local"
+    if [ "$DO_TERMINAL" -eq 1 ]; then
+        link "$COMMON_DIR/shell/zshrc" "$HOME/.zshrc"
+        link "$COMMON_DIR/shell/p10k.zsh" "$HOME/.p10k.zsh"
+        if [ ! -e "$HOME/.zshrc.local" ]; then
+            if [ "$DRY_RUN" -eq 1 ]; then
+                dry
+                printf 'write %s\n' "$HOME/.zshrc.local"
+            else
+                printf '# Lo personal de esta máquina (PATH, alias, llaves). No está en el repo.\n' >"$HOME/.zshrc.local"
+                chmod 600 "$HOME/.zshrc.local"
+            fi
         fi
+        real_dir "$CONFIG_DIR/bat"
+        link "$COMMON_DIR/bat/config" "$CONFIG_DIR/bat/config"
+        # lsd: config.yaml del repo (theme: custom); colors.yaml lo escribe theme-mono.
+        real_dir "$CONFIG_DIR/lsd"
+        link "$COMMON_DIR/lsd/config.yaml" "$CONFIG_DIR/lsd/config.yaml"
     fi
-    real_dir "$CONFIG_DIR/bat"
-    link "$COMMON_DIR/bat/config" "$CONFIG_DIR/bat/config"
-    # lsd: config.yaml del repo (theme: custom); colors.yaml lo escribe theme-mono.
-    real_dir "$CONFIG_DIR/lsd"
-    link "$COMMON_DIR/lsd/config.yaml" "$CONFIG_DIR/lsd/config.yaml"
     real_dir "$HOME/.local/share/themes"
     local gtheme
     for gtheme in "$COMMON_DIR"/themes/*/; do
@@ -794,7 +1030,7 @@ setup_laptop_gpu() {
     else
         info "Internal panel on the NVIDIA GPU (MUX in dGPU mode): Xorg stays on NVIDIA until the MUX is hybrid"
     fi
-    if ! ask "Install gpu-primary-guard (boot service that picks Xorg's primary GPU)?" y; then
+    if [ "$DO_GPU_GUARD" -eq 0 ]; then
         info "Skipped gpu-primary-guard"
         return
     fi
@@ -977,60 +1213,81 @@ StartupWMClass=burp-StartBurp"
 }
 
 # ------------------------------------------------------------ main
-if [ "$DO_PACKAGES" -eq 1 ]; then
+step_packages() {
     case "$DISTRO" in
         kali) install_apt ;;
         arch) install_pacman ;;
     esac
+}
+
+step_fonts() {
+    if [ "$DISTRO" = kali ]; then
+        install_fonts
+    else
+        # Arch: the Nerd Fonts come from pacman; Phosphor is only in the AUR.
+        run mkdir -p "$FONT_DIR"
+        install_phosphor
+        run fc-cache -f "$FONT_DIR"
+    fi
+}
+
+step_themes() {
+    install_adw_gtk3
+    install_kora_pgrey
+}
+
+START=$SECONDS
+if [ "$UI" -eq 1 ]; then
+    printf '\n  %snosfeik-dotfiles-bar%s %s· %s · %s%s%s\n\n' "$U_BOLD" "$U_OFF" "$U_DIM" "$PROFILE" "$DISTRO" \
+        "$([ -n "$VIRT" ] && [ "$VIRT" != none ] && echo " · $VIRT")" "$U_OFF"
+fi
+
+if [ "$DO_PACKAGES" -eq 1 ]; then
+    step "Paquetes ($([ "$DISTRO" = kali ] && echo apt || echo pacman))" step_packages
+elif [ "$UI" -eq 1 ]; then
+    printf '  %s· Paquetes (omitido)%s\n' "$U_DIM" "$U_OFF"
 else
     info "Skipping packages (--no-packages)"
 fi
-[ "$DISTRO" = kali ] && block_dunst
+if [ "$DISTRO" = kali ]; then step "Quitar dunst (las notificaciones son de la barra)" block_dunst; fi
 
-setup_rust
-install_shell
-install_xcolor
-if [ "$DISTRO" = kali ]; then
-    install_fonts
-else
-    # Arch: the Nerd Fonts come from pacman; Phosphor is only in the AUR.
-    run mkdir -p "$FONT_DIR"
-    install_phosphor
-    run fc-cache -f "$FONT_DIR"
-fi
-install_adw_gtk3
-install_kora_pgrey
-install_p10k
+step "Rust" setup_rust
+step "Compilar la barra (aylur-shell)" install_shell
+step "Selector de color (xcolor)" install_xcolor
+if [ "$DO_FONTS" -eq 1 ]; then step "Fuentes" step_fonts; fi
+if [ "$DO_THEMES" -eq 1 ]; then step "Tema GTK e íconos" step_themes; fi
+if [ "$DO_TERMINAL" -eq 1 ]; then step "Powerlevel10k" install_p10k; fi
 
-link_configs
-burp_desktop_entry
-default_file_manager
-set_login_shell
-setup_wallpapers
+step "Configs (i3, picom, kitty, GTK)" link_configs
+if have burpsuite; then step "Acceso directo de Burp" burp_desktop_entry; fi
+if [ "$DO_NAUTILUS" -eq 1 ]; then step "Nautilus por defecto" default_file_manager; fi
+if [ "$DO_TERMINAL" -eq 1 ]; then step "zsh como shell" set_login_shell; fi
+step "Wallpapers" setup_wallpapers
 
 case "$PROFILE" in
-    vm) setup_vm_guest ;;
-    laptop) setup_laptop_gpu ;;
+    vm) step "Herramientas de la VM" setup_vm_guest ;;
+    laptop) step "GPU de la laptop" setup_laptop_gpu ;;
 esac
 
 if [ "$DISTRO" = kali ] && [ "$DO_LY" -eq 1 ]; then
-    install_ly
+    step "ly (pantalla de login)" install_ly
 else
-    check_display_manager
+    step "Sesión i3 en el login" check_display_manager
 fi
 
 if [ "$DISTRO" = arch ] && ! systemctl is-active --quiet NetworkManager.service 2>/dev/null; then
     warn "NetworkManager is not running: the bar's network menu needs it (sudo systemctl enable --now NetworkManager)"
 fi
 
-if [ "$DRY_RUN" -eq 1 ]; then info "Done (dry run: nothing was changed)."; else info "Done."; fi
-[ -d "$BACKUP_DIR" ] && info "Replaced files were backed up to $BACKUP_DIR"
+if [ "$UI" -eq 1 ]; then
+    printf '\n  %sListo%s en %s %s· log: %s%s\n' "$U_GREEN" "$U_OFF" "$(fmt_secs $((SECONDS - START)))" "$U_DIM" "$LOG_DIR/install.log" "$U_OFF"
+elif [ "$DRY_RUN" -eq 1 ]; then info "Done (dry run: nothing was changed)."; else info "Done."; fi
+[ -d "$BACKUP_DIR" ] && info "Los archivos reemplazados quedaron respaldados en $BACKUP_DIR"
 cat <<EOF
 
-Next steps
-  1. Log out (or reboot) and pick the "i3" session in the login manager.
-  2. Bar position: edit 'set \$bar_position' in $CONFIG_DIR/i3/config (left|top)
-     or toggle it with Super+Shift+B.
-  3. Wallpapers: add images to $CONFIG_DIR/wallpapers and pick one with Super+comma.
-  4. Memory check: ps -o rss,cmd -C aylur-shell
+Siguientes pasos
+  1. Cierra sesión (o reinicia) y entra a la sesión "i3" en la pantalla de login.
+  2. Posición de la barra: Super+Shift+B la cambia (izquierda o arriba).
+  3. Wallpapers: pon imágenes en $CONFIG_DIR/wallpapers y elige una con Super+coma.
+  4. Consumo de memoria: ps -o rss,cmd -C aylur-shell
 EOF
