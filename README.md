@@ -45,6 +45,20 @@ curl -fsSL https://raw.githubusercontent.com/Nosfeik/nosfeik-dotfiles-bar/main/b
 
 ![Menú de apagado](docs/img/apagado.png)
 
+## Terminal
+
+También vienen mis dotfiles de terminal, iguales en laptop y VM:
+
+| | Qué es |
+|---|---|
+| kitty | JetBrainsMono Nerd Font, padding, cursor con estela, tabs abajo. |
+| zsh | Powerlevel10k, autosuggestions, syntax highlighting, fzf. |
+| lsd y bat | `ls` y `cat` con íconos y colores. |
+| Colores | En i3 todo sigue los grises de la barra, en modo oscuro o claro. |
+
+Lo personal de cada máquina (PATH extra, alias, llaves de API) va en `~/.zshrc.local`, que no
+se sube al repo.
+
 ## Consumo
 
 Medido con la barra en reposo durante 60 s:

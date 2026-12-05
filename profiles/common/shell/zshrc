@@ -1,0 +1,101 @@
+# zsh de nosfeik-dotfiles-bar (install.sh lo enlaza a ~/.zshrc).
+# Funciona igual en Arch y en Kali. Lo personal de cada máquina (PATH extra,
+# alias propios, llaves de API) va en ~/.zshrc.local, que no está en el repo.
+
+# ---------------------------------------------------------------- prompt
+# Powerlevel10k (install.sh lo clona en ~/.powerlevel10k) con la config de
+# p10k.zsh (enlazada a ~/.p10k.zsh). `p10k configure` la regenera.
+[[ -r ~/.powerlevel10k/powerlevel10k.zsh-theme ]] && source ~/.powerlevel10k/powerlevel10k.zsh-theme
+[[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
+
+# ---------------------------------------------------------------- PATH
+typeset -U path
+path=(~/.local/bin ~/.cargo/bin $path)
+
+# ---------------------------------------------------------------- historial
+export HISTFILE=~/.zsh_history
+export HISTSIZE=100000
+export SAVEHIST=100000
+setopt SHARE_HISTORY
+
+# ---------------------------------------------------------------- alias
+if (( $+commands[lsd] )); then
+  alias ls='lsd --group-dirs=first'
+  alias l='lsd --group-dirs=first'
+  alias ll='lsd -lh --group-dirs=first'
+  alias la='lsd -a --group-dirs=first'
+  alias lla='lsd -lha --group-dirs=first'
+fi
+# En Kali el binario de bat se llama batcat.
+if (( $+commands[bat] )); then
+  alias cat='bat'
+elif (( $+commands[batcat] )); then
+  alias bat='batcat'
+  alias cat='batcat'
+fi
+alias catn='command cat'
+if (( $+commands[nvim] )); then
+  alias vim='nvim'
+  export EDITOR=nvim VISUAL=nvim
+fi
+
+# ---------------------------------------------------------------- plugins
+# Primera ruta que exista: Arch (/usr/share/zsh/plugins) o Debian/Kali.
+_load_first() {
+  local f
+  for f in "$@"; do
+    [[ -r $f ]] && { source "$f"; return; }
+  done
+}
+_load_first /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh \
+            /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+_load_first /usr/share/zsh/plugins/zsh-sudo/sudo.plugin.zsh \
+            /usr/share/zsh-sudo/sudo.plugin.zsh
+_load_first ~/.fzf.zsh /usr/share/fzf/key-bindings.zsh \
+            /usr/share/doc/fzf/examples/key-bindings.zsh
+# syntax-highlighting va al final de los plugins, como pide su README.
+_load_first /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh \
+            /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+unfunction _load_first
+
+autoload -U compinit && compinit
+
+# ---------------------------------------------------------------- teclas
+bindkey "^[[H" beginning-of-line
+bindkey "^[[F" end-of-line
+bindkey "^[[3~" delete-char
+bindkey "^[[1;3C" forward-word
+bindkey "^[[1;3D" backward-word
+
+# ---------------------------------------------------------------- funciones
+# fzf con preview: `fzf-lovely` (preview a la derecha) o `fzf-lovely h` (abajo).
+function fzf-lovely() {
+  local preview='[[ $(file --mime {}) =~ binary ]] && echo {} is a binary file ||
+                 (bat --style=numbers --color=always {} || batcat --style=numbers --color=always {} ||
+                  cat {}) 2> /dev/null | head -500'
+  if [ "$1" = "h" ]; then
+    fzf -m --reverse --preview-window down:20 --preview "$preview"
+  else
+    fzf -m --preview "$preview"
+  fi
+}
+
+# Yazi: al salir deja la shell en la carpeta donde estabas.
+function y() {
+  local tmp="$(mktemp -t "yazi-cwd.XXXXXX")" cwd
+  yazi "$@" --cwd-file="$tmp"
+  if cwd="$(command cat -- "$tmp")" && [ -n "$cwd" ] && [ "$cwd" != "$PWD" ]; then
+    builtin cd -- "$cwd"
+  fi
+  rm -f -- "$tmp"
+}
+
+# ---------------------------------------------------------------- local
+[[ -f ~/.zshrc.local ]] && source ~/.zshrc.local
+
+# ---------------------------------------------------------------- colores
+# Sesión i3: grises de la barra en zsh, lsd y fzf (Hyprland no cambia). Va
+# después de .zshrc.local para ganarle a cualquier paleta de ahí.
+[[ $XDG_SESSION_TYPE == x11 && -f ~/.config/i3-local/shell/mono.zsh ]] && source ~/.config/i3-local/shell/mono.zsh
+
+(( ! ${+functions[p10k-instant-prompt-finalize]} )) || p10k-instant-prompt-finalize

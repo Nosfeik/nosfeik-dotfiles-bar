@@ -233,6 +233,8 @@ APT_PACKAGES=(
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
     pipewire pipewire-pulse wireplumber pavucontrol
     network-manager
+    # terminal: zsh con plugins, powerlevel10k (lo clona install_p10k), bat, fzf
+    zsh zsh-syntax-highlighting zsh-autosuggestions bat fzf
     # build tools
     git curl unzip ca-certificates build-essential pkg-config fontconfig python3-venv
     # aylur-shell: links libxkbcommon, libpulse is dlopen'ed
@@ -327,6 +329,8 @@ PACMAN_PACKAGES=(
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
     pipewire wireplumber pipewire-pulse pavucontrol playerctl
     networkmanager nm-connection-editor iw
+    # terminal: zsh con plugins, powerlevel10k (lo clona install_p10k), bat, fzf
+    zsh zsh-syntax-highlighting zsh-autosuggestions bat fzf
     # build tools; aylur-shell links libxkbcommon, libpulse is dlopen'ed
     git curl base-devel pkgconf libxkbcommon libpulse
 )
@@ -483,6 +487,7 @@ install_fonts() {
     install_font Ubuntu "Ubuntu Nerd Font"
     install_font Mononoki "Mononoki Nerd Font"
     install_font Hack "Hack Nerd Font" # i3/scripts/take_edit_copy.sh
+    install_font JetBrainsMono "JetBrainsMono Nerd Font" # kitty (profiles/common/kitty/base.conf)
     run fc-cache -f "$FONT_DIR"
 }
 
@@ -630,16 +635,24 @@ link_configs() {
         fi
     fi
     link "$COMMON_DIR/shell" "$CONFIG_DIR/i3-local/shell"
-    # shellcheck disable=SC2016 # expanded by zsh, not here
-    local zl='[[ $XDG_SESSION_TYPE == x11 && -f ~/.config/i3-local/shell/mono.zsh ]] && source ~/.config/i3-local/shell/mono.zsh'
-    if [ -f "$HOME/.zshrc" ] && ! grep -qF 'i3-local/shell/mono.zsh' "$HOME/.zshrc"; then
+    # zsh, powerlevel10k, bat y lsd. Lo personal de cada máquina va en
+    # ~/.zshrc.local (no está en el repo); se crea vacío si no existe.
+    link "$COMMON_DIR/shell/zshrc" "$HOME/.zshrc"
+    link "$COMMON_DIR/shell/p10k.zsh" "$HOME/.p10k.zsh"
+    if [ ! -e "$HOME/.zshrc.local" ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
             dry
-            printf 'append to %s: %s\n' "$HOME/.zshrc" "$zl"
+            printf 'write %s\n' "$HOME/.zshrc.local"
         else
-            printf '\n%s\n' "$zl" >>"$HOME/.zshrc"
+            printf '# Lo personal de esta máquina (PATH, alias, llaves). No está en el repo.\n' >"$HOME/.zshrc.local"
+            chmod 600 "$HOME/.zshrc.local"
         fi
     fi
+    real_dir "$CONFIG_DIR/bat"
+    link "$COMMON_DIR/bat/config" "$CONFIG_DIR/bat/config"
+    # lsd: config.yaml del repo (theme: custom); colors.yaml lo escribe theme-mono.
+    real_dir "$CONFIG_DIR/lsd"
+    link "$COMMON_DIR/lsd/config.yaml" "$CONFIG_DIR/lsd/config.yaml"
     real_dir "$HOME/.local/share/themes"
     local gtheme
     for gtheme in "$COMMON_DIR"/themes/*/; do
@@ -647,19 +660,6 @@ link_configs() {
     done
     real_dir "$HOME/.local/share/icons"
     link_nosfeik_icons
-    # lsd only reads colors.yaml (written by theme-mono) with theme: custom.
-    local lsdc="$CONFIG_DIR/lsd/config.yaml"
-    if [ ! -e "$lsdc" ]; then
-        if [ "$DRY_RUN" -eq 1 ]; then
-            dry
-            printf 'write %s: color.theme: custom\n' "$lsdc"
-        else
-            mkdir -p "$(dirname "$lsdc")"
-            printf '# Written by install.sh: colors.yaml comes from theme-mono.\ncolor:\n  theme: custom\n' >"$lsdc"
-        fi
-    elif ! grep -qE '^[[:space:]]+theme:[[:space:]]*custom' "$lsdc"; then
-        warn "$lsdc does not set color.theme: custom; lsd ignores the bar colors"
-    fi
     # Template for theme-mono's xsettingsd.conf (DPI, cursor and fonts per profile).
     real_dir "$CONFIG_DIR/xsettingsd"
     link "$PROFILE_DIR/xsettingsd.conf" "$CONFIG_DIR/xsettingsd/xsettingsd.conf"
@@ -894,6 +894,33 @@ install_ly() {
     run sudo systemctl set-default graphical.target
 }
 
+# ------------------------------------------------------------ terminal
+# Powerlevel10k en ~/.powerlevel10k, fijado a un tag. La config es
+# profiles/common/shell/p10k.zsh (enlazada a ~/.p10k.zsh).
+P10K_TAG="v1.20.0"
+install_p10k() {
+    local dir="$HOME/.powerlevel10k"
+    if [ -r "$dir/powerlevel10k.zsh-theme" ]; then
+        info "powerlevel10k already installed"
+        return
+    fi
+    info "Installing powerlevel10k $P10K_TAG"
+    run git clone -q --depth 1 --branch "$P10K_TAG" https://github.com/romkatv/powerlevel10k.git "$dir"
+}
+
+# zsh como shell de login (Kali ya la trae; en Arch depende de la instalación).
+set_login_shell() {
+    local zsh cur
+    zsh=$(command -v zsh) || { warn "zsh is not installed; keeping the current login shell"; return; }
+    cur=$(getent passwd "$USER" | cut -d: -f7)
+    if [ "$(basename "$cur")" = zsh ]; then
+        info "Login shell is already zsh"
+        return
+    fi
+    info "Setting the login shell to $zsh"
+    run sudo usermod -s "$zsh" "$USER"
+}
+
 # ------------------------------------------------------------ main
 if [ "$DO_PACKAGES" -eq 1 ]; then
     case "$DISTRO" in
@@ -918,8 +945,10 @@ else
 fi
 install_adw_gtk3
 install_kora_pgrey
+install_p10k
 
 link_configs
+set_login_shell
 setup_wallpapers
 
 case "$PROFILE" in
