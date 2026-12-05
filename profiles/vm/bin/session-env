@@ -1,0 +1,14 @@
+# shellcheck shell=sh
+# Sourced by session-exec, after im-config/im-launch. Never affect VMware or
+# the laptop, even if this profile is copied between machines.
+if [ "$(systemd-detect-virt 2>/dev/null || true)" = oracle ]; then
+    # Resolve bare kitty commands (including Terminal=true desktop entries)
+    # through the VM wrapper. It execs /usr/bin/kitty to avoid recursion.
+    export PATH="${XDG_CONFIG_HOME:-$HOME/.config}/i3-local/bin:$PATH"
+    # GTK4 may inherit an orphaned IM choice from im-config, /etc/environment
+    # or Gtk/IMModule in XSETTINGS. Keep real input-method sessions intact.
+    # Restrict the process check to this user; root/another login does not count.
+    if ! pgrep -u "$(id -u)" -x 'ibus-daemon|fcitx|fcitx5|uim-xim|scim|nimf|hime|gcin' >/dev/null 2>&1; then
+        export GTK_IM_MODULE=simple
+    fi
+fi

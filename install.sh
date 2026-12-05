@@ -1043,6 +1043,8 @@ link_configs() {
     # Bar palette in kitty, zsh, lsd and GTK, following the bar's light/dark
     # mode (X11 session only; profiles/common, both profiles).
     link "$COMMON_DIR/bin/theme-mono" "$CONFIG_DIR/i3-local/theme-mono"
+    link "$COMMON_DIR/bin/session-exec" "$CONFIG_DIR/i3-local/session-exec"
+    setup_vm_kitty_desktops
     # aylur-shell runs ~/.config/aylur-shell/on-theme when its theme changes.
     real_dir "$CONFIG_DIR/aylur-shell"
     link "$COMMON_DIR/bin/on-theme" "$CONFIG_DIR/aylur-shell/on-theme"
@@ -1101,6 +1103,42 @@ $line"
     real_dir "$CONFIG_DIR/picom"
     link "$PROFILE_DIR/picom.conf" "$CONFIG_DIR/picom/picom.conf"
     link "$PROFILE_DIR/Xresources" "$HOME/.Xresources"
+}
+
+# Override vendor desktop entries too: their Exec may use /usr/bin/kitty,
+# bypassing PATH. Preserve arguments, field codes, MIME types and actions.
+setup_vm_kitty_desktops() {
+    local name src dst content wrapper
+    wrapper="$CONFIG_DIR/i3-local/bin/kitty"
+    # Desktop Exec quoting also needs to survive the launcher's sh -c.
+    # Standard XDG paths have no such characters; fail rather than misquote.
+    if [[ "$wrapper" == *[\"\`\$\\%]* ]]; then
+        die "Unsupported character in kitty desktop wrapper path: $wrapper"
+    fi
+    for name in kitty.desktop kitty-open.desktop; do
+        src="/usr/share/applications/$name"
+        dst="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$name"
+        if [ "$PROFILE" = vm ] && [ "$VIRT" = oracle ]; then
+            if [ ! -f "$src" ]; then
+                warn "$src not found; rerun install.sh after installing kitty"
+                continue
+            fi
+            content=$(awk -v wrapper="$wrapper" '
+                /^Exec=(\/usr\/bin\/)?kitty([[:space:]]|$)/ {
+                    sub(/=(\/usr\/bin\/)?kitty/, "=\"" wrapper "\"")
+                }
+                { print }
+            ' "$src")
+            if { [ -e "$dst" ] || [ -L "$dst" ]; } &&
+                    ! grep -qxF '# nosfeik-vm-kitty: managed by install.sh' "$dst"; then
+                backup "$dst"
+            fi
+            write_file "$dst" "# nosfeik-vm-kitty: managed by install.sh
+$content"
+        elif grep -qxF '# nosfeik-vm-kitty: managed by install.sh' "$dst" 2>/dev/null; then
+            run rm -f "$dst"
+        fi
+    done
 }
 
 # ------------------------------------------------------------ wallpaper

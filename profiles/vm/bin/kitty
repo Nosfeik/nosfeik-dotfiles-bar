@@ -1,0 +1,7 @@
+#!/bin/sh
+# VirtualBox VMSVGA + 3D corrupts kitty's splits/borders. Set this BEFORE
+# kitty initializes GL; kitty.conf's env only affects its child processes.
+if [ "$(systemd-detect-virt 2>/dev/null || true)" = oracle ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+fi
+exec "${XDG_CONFIG_HOME:-$HOME/.config}/i3-local/session-exec" /usr/bin/kitty "$@"

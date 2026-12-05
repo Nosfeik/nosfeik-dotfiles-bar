@@ -1,0 +1,9 @@
+#!/bin/sh
+# Apply profile environment after the display manager's IM startup, not in
+# .xprofile (setting GTK_IM_MODULE there can prevent im-config from starting).
+profile_bin="${XDG_CONFIG_HOME:-$HOME/.config}/i3-local/bin"
+if [ -r "$profile_bin/session-env" ]; then
+    # shellcheck disable=SC1091
+    . "$profile_bin/session-env"
+fi
+exec "$@"

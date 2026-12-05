@@ -9,7 +9,7 @@
 # See profiles/README.md.
 
 set $mod Mod4
-set $term kitty
+set $term ~/.config/i3-local/session-exec kitty
 
 # ---------------------------------------------------------------- the bar
 # Bar position: left (Aylur's vertical bar) or top (Aylur's topbar setup).
@@ -100,7 +100,7 @@ for_window [class="^aylur-shell$"] floating enable, border pixel 0, move positio
 # The wallpaper (feh) and the shell itself start from the profile: each
 # machine needs its own steps before them (xrdb, xrandr...).
 exec --no-startup-id picom --config ~/.config/picom/picom.conf
-exec_always --no-startup-id aylur-shell bar default $bar_position
+exec_always --no-startup-id ~/.config/i3-local/session-exec aylur-shell bar default $bar_position
 
 # ---------------------------------------------------------------- binds
 floating_modifier $mod
