@@ -67,6 +67,19 @@ for_window [class="(?i)^(blueman-manager|blueman-adapters|blueberry\.py)$" windo
 for_window [class="(?i)^(transmission-gtk|com\.transmissionbt\.Transmission)$" window_type="normal"] floating enable, resize set 68 ppt 72 ppt, move position center
 for_window [class="(?i)^(org\.gnome\.FileRoller|file-roller|org\.kde\.ark|ark)$" window_type="normal"] floating enable, resize set 62 ppt 68 ppt, move position center
 for_window [class="(?i)^(be\.alexandervanhee\.gradia|gradia)$" window_type="normal"] floating enable, resize set 70 ppt 75 ppt, move position center
+# Visores de imágenes y video: se abren para ver algo rápido y se cierran.
+for_window [class="(?i)^(eog|org\.gnome\.eog|org\.gnome\.Loupe|loupe|ristretto|gthumb|imv|sxiv|nsxiv|feh)$" window_type="normal"] floating enable, resize set 70 ppt 75 ppt, move position center
+for_window [class="(?i)^(mpv|vlc)$" window_type="normal"] floating enable, resize set 70 ppt 72 ppt, move position center
+# Utilidades del sistema: discos, espacio, procesos, impresoras.
+for_window [class="(?i)^(gnome-disks|org\.gnome\.DiskUtility|baobab|org\.gnome\.baobab|gnome-system-monitor|org\.gnome\.SystemMonitor|xfce4-taskmanager|gparted|system-config-printer)$" window_type="normal"] floating enable, resize set 70 ppt 72 ppt, move position center
+# Llaveros y gestores de contraseñas.
+for_window [class="(?i)^(seahorse|org\.gnome\.seahorse\.Application|keepassxc|org\.keepassxc\.KeePassXC)$" window_type="normal"] floating enable, resize set 62 ppt 70 ppt, move position center
+# Apariencia y monitores (GTK/Qt, xfce4-settings, arandr).
+for_window [class="(?i)^(nwg-look|lxappearance|qt5ct|qt6ct|kvantummanager|xfce4-appearance-settings|xfce4-settings-manager|xfce4-display-settings|arandr)$" window_type="normal"] floating enable, resize set 60 ppt 68 ppt, move position center
+# Ventanas secundarias de navegadores y apps (Biblioteca de Firefox, Acerca de,
+# Preferencias) y Picture-in-Picture, que se queda visible en todos los workspaces.
+for_window [window_role="(?i)^(Organizer|About|Preferences|task_dialog|bubble)$"] floating enable, move position center
+for_window [title="^Picture-in-Picture$"] floating enable, sticky enable, resize set 30 ppt 30 ppt
 
 # Herramientas chicas y prompts de autenticación: flotantes y centradas, con su tamaño.
 for_window [class="(?i)^rofi$"] floating enable, move position center

@@ -229,7 +229,7 @@ APT_PACKAGES=(
     # X11 (enough for a Kali installed without a desktop)
     xserver-xorg xinit xauth x11-xserver-utils x11-xkb-utils dbus-x11
     # desktop
-    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick
+    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick nautilus
     adwaita-icon-theme hicolor-icon-theme fonts-dejavu-core brightnessctl
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
     pipewire pipewire-pulse wireplumber pavucontrol
@@ -324,7 +324,7 @@ PACMAN_PACKAGES=(
     xorg-server xorg-xinit xorg-xauth xorg-xrdb xorg-xrandr xorg-xsetroot xorg-xinput
     xorg-xset xorg-xrefresh
     # desktop
-    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify xdg-utils imagemagick
+    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify xdg-utils imagemagick nautilus
     xcolor polkit-gnome adwaita-icon-theme hicolor-icon-theme ttf-dejavu
     ttf-ubuntu-nerd ttf-mononoki-nerd ttf-jetbrains-mono-nerd ttf-hack-nerd
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
@@ -930,6 +930,21 @@ set_login_shell() {
     run sudo usermod -s "$zsh" "$USER"
 }
 
+# Nautilus como explorador por defecto (Kali trae Thunar). Si ya elegiste otro
+# que no es Thunar/pcmanfm/etc. (por ejemplo abrir carpetas en kitty), se respeta.
+default_file_manager() {
+    have nautilus && have xdg-mime || return 0
+    local cur
+    cur=$(xdg-mime query default inode/directory 2>/dev/null)
+    case "$cur" in
+        org.gnome.Nautilus.desktop) info "Nautilus is already the default file manager"; return ;;
+        ""|thunar*|Thunar*|pcmanfm*|caja*|nemo*|xfce4-file-manager*|exo-file-manager*) ;;
+        *) info "Keeping $cur as the default file manager"; return ;;
+    esac
+    info "Setting Nautilus as the default file manager"
+    run xdg-mime default org.gnome.Nautilus.desktop inode/directory application/x-gnome-saved-search
+}
+
 # El paquete burpsuite de Kali solo trae el comando; el acceso directo viene en
 # kali-menu, que no instalamos. Sin .desktop no sale en el launcher.
 burp_desktop_entry() {
@@ -983,6 +998,7 @@ install_p10k
 
 link_configs
 burp_desktop_entry
+default_file_manager
 set_login_shell
 setup_wallpapers
 
