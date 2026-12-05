@@ -9,7 +9,7 @@ use super::qsnoti::ph;
 use serde_json::Value;
 
 use super::{Msg, State};
-use crate::theme::{self, bg, blue, fg, green, magenta, orange, red, yellow};
+use crate::theme::{self, bg, fg, green, magenta, orange, red, yellow};
 use crate::ui::{
     center_box, column, rotated_text, row, slider, text, Align, Color, Direction, Edges, Element,
     FontWeight, Radius, ScrollDir, Shadow,
@@ -287,7 +287,7 @@ impl Bar<'_> {
                 theme::PANEL_BUTTON_RADIUS,
                 Some(Msg::Toggle("app_launcher")),
             ),
-            blue(),
+            theme::accent(),
         )
         .tooltip("Aplicaciones")
     }
@@ -542,7 +542,7 @@ impl Bar<'_> {
         let net_color = match json_str(net, "style") {
             "none" | "low" => Some(red()),
             // The vertical bar keeps every indicator white, as in the design.
-            "high" if !self.vertical => Some(blue()),
+            "high" if !self.vertical => Some(theme::accent()),
             _ => None,
         };
         let reveal = (st.ui("bar_reveal_network") != 0)

@@ -118,14 +118,17 @@ pub fn bg() -> Color {
 pub fn fg() -> Color {
     Color::hex(if is_light() { 0x1f1f1f } else { 0xeeeeee })
 }
+/// Text on an accent fill: the background color, since the accent is fg.
 pub fn accent_fg() -> Color {
-    Color::hex(if is_light() { 0x1f1f1f } else { 0x171717 })
+    bg()
 }
 pub fn hover_fg() -> Color {
     fg()
 }
+/// The bar is greys only: the accent (selection, checks, rings, sliders) is
+/// the foreground color, not Aylur's blue. Warnings keep red/yellow.
 pub fn accent() -> Color {
-    blue()
+    fg()
 }
 pub fn destructive() -> Color {
     red()
