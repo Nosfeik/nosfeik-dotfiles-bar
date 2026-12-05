@@ -699,6 +699,35 @@ block_dunst() {
         "$(printf '[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=/bin/false')"
 }
 
+# El kitty de Debian/Kali arranca su Python con -OO, pero los paquetes solo traen .pyc normales:
+# sin los .opt-2.pyc cada ventana recompila ~60 módulos (1.5 s en una VM de 2 vCPU, 0.5 s con
+# ellos). Los genero ahora y después de cada apt, porque una actualización de Python los invalida.
+KITTY_PYC=/usr/local/sbin/nosfeik-kitty-pyc
+kitty_bytecode() {
+    have kitty || [ "$DRY_RUN" -eq 1 ] || return 0
+    if [ "$DRY_RUN" -eq 1 ]; then
+        run sudo install -m 755 "(script de compileall -OO)" "$KITTY_PYC"
+        run sudo tee /etc/apt/apt.conf.d/90nosfeik-kitty-pyc "<<< DPkg::Post-Invoke { \"$KITTY_PYC\"; };"
+        run sudo "$KITTY_PYC"
+        return
+    fi
+    local tmp
+    tmp=$(mktemp "$WORK_DIR/pyc.XXXXXX")
+    cat >"$tmp" <<'EOF'
+#!/bin/sh
+# nosfeik-dotfiles-bar: bytecode -OO para kitty (lo llama apt después de cada instalación).
+command -v python3 >/dev/null 2>&1 && [ -d /usr/lib/kitty ] || exit 0
+stdlib=$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))') || exit 0
+python3 -OO -m compileall -q -j0 -x '/test/' /usr/lib/kitty "$stdlib" >/dev/null 2>&1 || true
+EOF
+    if ! cmp -s "$tmp" "$KITTY_PYC"; then
+        atomic_install 755 "$tmp" "$KITTY_PYC" sudo
+    fi
+    rm -f "$tmp"
+    write_file /etc/apt/apt.conf.d/90nosfeik-kitty-pyc "DPkg::Post-Invoke { \"$KITTY_PYC\"; };" sudo
+    run sudo "$KITTY_PYC"
+}
+
 # ------------------------------------------------------------ packages: Arch
 # Parity: Kali xserver-xorg pulls drivers; x11-xserver-utils/x11-xkb-utils
 # bundle the xorg-* tools. dbus-x11 supplies dbus-launch (Arch: dbus).
@@ -1568,6 +1597,7 @@ else
     info "Skipping packages (--no-packages)"
 fi
 if [ "$DISTRO" = kali ]; then step "Quitar dunst (las notificaciones son de la barra)" block_dunst; fi
+if [ "$DISTRO" = kali ]; then step "Arranque rápido de kitty" kitty_bytecode; fi
 
 step "Rust" setup_rust
 step "Compilar la barra (aylur-shell)" install_shell

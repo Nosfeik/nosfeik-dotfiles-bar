@@ -208,6 +208,12 @@ Hyprland conserva sus colores.
 - kitty: `~/.xprofile` exporta `KITTY_CONFIG_DIRECTORY=~/.config/i3-local/kitty`, que incluye el
   `kitty.conf` normal, `color.ini` y la paleta del modo. Sin `~/.config/kitty/kitty.conf` (VM
   recién instalada) kitty ignora ese `include` y solo lo avisa en stderr.
+- kitty en Kali: el paquete de Debian arranca su Python con `-OO` y solo trae los `.pyc` normales,
+  así que cada ventana recompilaba ~60 módulos. En mi Kali diaria (2 vCPU) tardaba 1.5 s en abrir
+  y desde el host se veía a los 1.9 s; con los `.opt-2.pyc` baja a 0.5 s (0.7 s desde el host).
+  El instalador los genera con `/usr/local/sbin/nosfeik-kitty-pyc` y deja un hook de apt
+  (`/etc/apt/apt.conf.d/90nosfeik-kitty-pyc`) que los regenera cuando se actualiza Python o kitty.
+  En Arch el paquete ya los trae.
 - zsh y lsd: `~/.zshrc` carga `~/.config/i3-local/shell/mono.zsh` si `XDG_SESSION_TYPE=x11`, y
   ese carga `ansi.zsh` (`LS_COLORS`, zsh-syntax-highlighting y Powerlevel10k). `lsd/colors.yaml`
   es lo mismo para lsd. Los dos usan números ANSI (0-15) en lugar de RGB, así que el tema lo
