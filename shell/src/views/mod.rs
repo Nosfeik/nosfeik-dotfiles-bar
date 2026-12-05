@@ -693,6 +693,26 @@ impl App for ShellApp {
         let Some(name) = crate::bus::TOPICS.iter().copied().find(|t| *t == topic) else {
             return Vec::new();
         };
+        if name == "sys" {
+            let previous = self.st.topic("sys");
+            let clock = previous["clock"] != value["clock"];
+            let network = previous["network"] != value["network"];
+            let battery = previous["battery"] != value["battery"];
+            self.st.topics.insert(name, value.clone());
+            // CPU/RAM/disk/uptime are only visible in the calendar. Keep the
+            // latest sample for opening it, without rebuilding unrelated trees.
+            return self
+                .open_window_names()
+                .into_iter()
+                .filter(|window| match window.as_str() {
+                    "calendar" => true,
+                    "bar_left" | "bar_top" => clock || network || battery,
+                    "quicksettings" => network,
+                    "rog" => battery,
+                    _ => false,
+                })
+                .collect();
+        }
         let had_popups = self.has_notification_popups();
         self.st.topics.insert(name, value.clone());
         if name == "tray" && self.st.open.contains("tray_menu") {
@@ -851,6 +871,64 @@ impl App for ShellApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sys_updates_only_dependent_windows_and_retains_closed_calendar_data() {
+        let mut app = super::ShellApp::new();
+        app.bar_open = true;
+        app.st
+            .open
+            .extend(["app_launcher", "quicksettings", "rog", "calendar"]);
+        let mut sample = serde_json::json!({"cpu": 10, "clock": {"hour": "12"}, "network": {"type": "wired"}, "battery": null});
+        super::App::on_topic(&mut app, "sys", &sample);
+        let check = |app: &mut super::ShellApp, sample: &serde_json::Value, expected: &[&str]| {
+            let mut actual = super::App::on_topic(app, "sys", sample);
+            actual.sort();
+            let mut expected: Vec<_> = expected.iter().map(|s| s.to_string()).collect();
+            expected.sort();
+            assert_eq!(actual, expected);
+        };
+        sample["cpu"] = serde_json::json!(20);
+        check(&mut app, &sample, &["calendar"]);
+        sample["clock"]["hour"] = serde_json::json!("13");
+        check(&mut app, &sample, &["bar_left", "calendar"]);
+        sample["network"]["type"] = serde_json::json!("none");
+        check(
+            &mut app,
+            &sample,
+            &["bar_left", "calendar", "quicksettings"],
+        );
+        sample["battery"] = serde_json::json!({"percent": 80});
+        app.st.pos = super::BarPos::Top;
+        check(&mut app, &sample, &["bar_top", "calendar", "rog"]);
+        app.st.open.remove("calendar");
+        sample["cpu"] = serde_json::json!(30);
+        check(&mut app, &sample, &[]);
+        assert_eq!(app.st.topic("sys")["cpu"], 30);
+    }
+
+    #[test]
+    #[ignore = "VM sys invalidation benchmark; run in release with --ignored --nocapture"]
+    fn bench_vm_sys_views() {
+        use std::hint::black_box;
+        let mut app = super::ShellApp::new();
+        app.bar_open = true;
+        let mut sample = serde_json::json!({"cpu": 0, "clock": {"hour": "12", "minutes": "00"}, "network": {"type": "wired"}, "battery": null});
+        super::App::on_topic(&mut app, "sys", &sample);
+        let at = std::time::Instant::now();
+        let mut views = 0;
+        for i in 0..10_000 {
+            sample["cpu"] = serde_json::json!(i % 100);
+            for name in super::App::on_topic(&mut app, "sys", black_box(&sample)) {
+                black_box(super::App::view(&app, &name, super::Screen::default()));
+                views += 1;
+            }
+        }
+        println!(
+            "VM 10000 CPU-only topics: {views} views, {:?}",
+            at.elapsed()
+        );
+    }
+
     use super::*;
     use serde_json::json;
 

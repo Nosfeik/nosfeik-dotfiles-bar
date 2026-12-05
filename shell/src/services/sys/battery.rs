@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 use std::fs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn field(path: &Path, name: &str) -> Option<String> {
@@ -12,6 +12,44 @@ fn field(path: &Path, name: &str) -> Option<String> {
 fn number(path: &Path, name: &str) -> Option<f64> {
     let n: f64 = field(path, name)?.parse().ok()?;
     (n.is_finite() && n >= 0.0).then_some(n)
+}
+
+/// A guest without a system battery needs neither repeated sysfs scans nor
+/// wakeups for unrelated kernel uevents. Probe hardware once at startup.
+/// A battery with present=0 or unreadable capacity remains monitored.
+pub(super) struct Monitor {
+    root: PathBuf,
+    enabled: bool,
+    events: Option<OwnedFd>,
+}
+
+impl Monitor {
+    pub(super) fn new(root: &Path) -> Self {
+        let enabled = fs::read_dir(root).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                let path = entry.path();
+                field(&path, "type").as_deref() == Some("Battery")
+                    && field(&path, "scope").as_deref() != Some("Device")
+            })
+        });
+        Self {
+            root: root.to_owned(),
+            enabled,
+            events: enabled.then(uevents).flatten(),
+        }
+    }
+
+    pub(super) fn read(&self) -> Value {
+        if self.enabled {
+            read(&self.root)
+        } else {
+            Value::Null
+        }
+    }
+
+    pub(super) fn wait(&self, deadline: Instant) {
+        wait(self.events.as_ref(), deadline);
+    }
 }
 
 pub(super) fn read(root: &Path) -> Value {
@@ -143,6 +181,77 @@ pub(super) fn wait(fd: Option<&OwnedFd>, deadline: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "VM microbenchmark; run in release with --ignored --nocapture"]
+    fn bench_vm_battery() {
+        use std::hint::black_box;
+        use std::os::unix::net::UnixDatagram;
+        let root = std::env::temp_dir().join(format!("aylur-vm-battery-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let at = Instant::now();
+        let monitor = Monitor::new(&root);
+        for _ in 0..10_000 {
+            black_box(black_box(&monitor).read());
+        }
+        println!("VM battery 10000 samples: {:?}", at.elapsed());
+        let switches = || {
+            let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+            fs::read_to_string(format!("/proc/self/task/{tid}/status"))
+                .unwrap()
+                .lines()
+                .find_map(|s| {
+                    s.strip_prefix("voluntary_ctxt_switches:")
+                        .map(|s| s.trim().parse::<u64>().unwrap())
+                })
+                .unwrap()
+        };
+        let (rx, tx) = UnixDatagram::pair().unwrap();
+        rx.set_nonblocking(true).unwrap();
+        tx.set_nonblocking(true).unwrap();
+        let sender = std::thread::spawn(move || {
+            for _ in 0..100 {
+                let _ = tx.send(b"SUBSYSTEM=block\0");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let fd: OwnedFd = rx.into();
+        let before = switches();
+        wait(
+            monitor.enabled.then_some(&fd),
+            Instant::now() + Duration::from_millis(250),
+        );
+        println!(
+            "VM battery wait, 100 unrelated events: {} voluntary switches",
+            switches() - before
+        );
+        sender.join().unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn monitor_probes_hardware_not_current_charge_or_presence() {
+        let root = std::env::temp_dir().join(format!("aylur-battery-probe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("peripheral")).unwrap();
+        fs::write(root.join("peripheral/type"), "Battery").unwrap();
+        fs::write(root.join("peripheral/scope"), "Device").unwrap();
+        let absent = Monitor::new(&root);
+        assert!(!absent.enabled);
+        assert!(absent.events.is_none());
+        fs::create_dir(root.join("BAT0")).unwrap();
+        fs::write(root.join("BAT0/type"), "Battery").unwrap();
+        fs::write(root.join("BAT0/present"), "0").unwrap();
+        let installed = Monitor::new(&root);
+        assert!(installed.enabled);
+        assert_eq!(installed.read(), Value::Null);
+        fs::write(root.join("BAT0/present"), "1").unwrap();
+        fs::write(root.join("BAT0/capacity"), "80").unwrap();
+        assert_eq!(installed.read()["percent"], 80.0);
+        // No rescans in the disabled VM path, even if a device appears later.
+        assert_eq!(absent.read(), Value::Null);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn sysfs_batteries_and_estimates() {
         let root = std::env::temp_dir().join(format!("aylur-battery-{}", std::process::id()));

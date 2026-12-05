@@ -279,10 +279,10 @@ fn sys_loop() {
     let mut prev_cpu = read_cpu().unwrap_or_default();
     let mut prev_net = None;
     let mut wifi = WifiCache::default();
-    let events = battery::uevents();
+    let battery = battery::Monitor::new(Path::new("/sys/class/power_supply"));
     let mut next_sample = Instant::now();
     loop {
-        battery::wait(events.as_ref(), next_sample);
+        battery.wait(next_sample);
         if Instant::now() >= next_sample {
             next_sample = Instant::now() + INTERVAL;
         }
@@ -312,7 +312,7 @@ fn sys_loop() {
                 "uptime": read_uptime(),
                 "clock": clock(),
                 "network": network(&mut prev_net, &mut wifi),
-                "battery": battery::read(Path::new("/sys/class/power_supply")),
+                "battery": battery.read(),
             }),
         );
     }

@@ -322,13 +322,26 @@ impl ImageCache {
     /// Byte-bounded LRU: closing a popup keeps useful decoded images warm.
     pub fn trim(&mut self) -> bool {
         const BUDGET: usize = 8 * 1024 * 1024;
+        // Catalogues and missing icons also consume memory without a pixmap.
+        // Bound these cheap-to-repopulate lookups, including negative entries.
+        const METADATA_LIMIT: usize = 4096;
+        let mut evicted = false;
+        if self.dims.len() > METADATA_LIMIT {
+            self.dims.clear();
+            self.dims.shrink_to(METADATA_LIMIT);
+            evicted = true;
+        }
+        if self.icon_paths.len() > METADATA_LIMIT {
+            self.icon_paths.clear();
+            self.icon_paths.shrink_to(METADATA_LIMIT);
+            evicted = true;
+        }
         let mut bytes: usize = self
             .scaled
             .values()
             .filter_map(|e| e.pixmap.as_ref())
             .map(|p| p.data().len())
             .sum();
-        let mut evicted = false;
         while bytes > BUDGET || self.scaled.len() > 1024 {
             let Some(key) = self
                 .scaled
@@ -361,6 +374,34 @@ mod tests {
     use std::{hint::black_box, time::Instant};
 
     #[test]
+    #[ignore = "VM metadata growth benchmark; run in release with --ignored --nocapture"]
+    fn bench_vm_metadata() {
+        let mut cache = ImageCache::default();
+        for batch in 0..32 {
+            for i in 0..1024 {
+                let name = format!("missing-icon-{}", batch * 1024 + i);
+                cache.dims.insert(PathBuf::from(&name), (None, None));
+                cache.icon_paths.insert((name, 32), None);
+            }
+            cache.end_frame();
+        }
+        println!(
+            "VM metadata retained: dims={}, icons={}",
+            cache.dims.len(),
+            cache.icon_paths.len()
+        );
+        println!(
+            "{}",
+            std::fs::read_to_string("/proc/self/status")
+                .unwrap()
+                .lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .unwrap()
+        );
+        black_box(cache);
+    }
+
+    #[test]
     fn byte_budget_evicts_least_recently_used() {
         let mut cache = ImageCache::default();
         for i in 0..3 {
@@ -386,6 +427,27 @@ mod tests {
         assert!(cache.scaled.keys().any(|k| k.path == Path::new("0")));
         assert!(!cache.scaled.keys().any(|k| k.path == Path::new("1")));
         assert!(!cache.trim());
+    }
+
+    #[test]
+    fn negative_metadata_is_bounded_and_can_be_loaded_again() {
+        let mut cache = ImageCache::default();
+        let path =
+            std::env::temp_dir().join(format!("aylur-dimensions-{}.png", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(cache.dimensions(&path), None);
+        for i in 0..4097 {
+            cache
+                .dims
+                .insert(PathBuf::from(format!("missing-{i}")), (None, None));
+            cache.icon_paths.insert((format!("missing-{i}"), 32), None);
+        }
+        assert!(cache.end_frame());
+        assert!(cache.dims.len() <= 4096);
+        assert!(cache.icon_paths.len() <= 4096);
+        Pixmap::new(3, 5).unwrap().save_png(&path).unwrap();
+        assert_eq!(cache.dimensions(&path), Some((3, 5)));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -45,7 +45,11 @@ until `energy_full` / `charge_full` while charging (not the configured charge
 limit); missing measurements or zero rate produce null. Energy/power is preferred,
 with charge/current as fallback, using matching sysfs units.
 
-The existing sys thread reads `/sys/class/power_supply` every two seconds.
+At startup the sys thread probes `/sys/class/power_supply` for a system battery
+(`type=Battery`, `scope!=Device`). Without one, battery stays null and no uevent
+socket is opened; attaching the first system battery then requires restarting
+the shell. A battery with `present=0` or unreadable capacity still enables monitoring.
+When enabled, the existing sys thread reads power supplies every two seconds.
 It also polls a nonblocking libc `NETLINK_KOBJECT_UEVENT` socket (multicast group 1)
 and immediately resamples on `SUBSYSTEM=power_supply`, including AC changes.
 No extra thread or dependency is used. If the socket cannot be opened/bound,
