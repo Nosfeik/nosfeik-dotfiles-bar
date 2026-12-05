@@ -183,7 +183,8 @@ pub fn calendar(st: &State) -> Element<Msg> {
 /// sysprogress.yuck: eww's circular-progress (`:start-at 75 :clockwise
 /// false`, background-color = trough, color = arc) in a widget box.
 fn sysprogress(percent: f64, icon: &str, tip: String) -> Element<Msg> {
-    sysprogress_color(percent, icon, tip, accent())
+    // Grey ring, like the rest of the bar (was the blue accent).
+    sysprogress_color(percent, icon, tip, fg())
 }
 
 fn sysprogress_color(percent: f64, icon: &str, tip: String, color: Color) -> Element<Msg> {
@@ -274,7 +275,7 @@ fn month_grid(st: &State) -> Element<Msg> {
     let day_names = names
         .iter()
         .map(|n| {
-            cell((*n).to_owned(), accent().transparentize(0.5)).with(|s| s.height = Some(20.0))
+            cell((*n).to_owned(), fg().transparentize(0.5)).with(|s| s.height = Some(20.0))
         })
         .collect();
     rows.push(
@@ -296,21 +297,14 @@ fn month_grid(st: &State) -> Element<Msg> {
             };
             let mut c = cell(date.day().to_string(), color);
             if in_month && date.day() == selected {
+                // Today: filled grey pill, like an "on" tile in quick settings.
                 c = c.with(|s| {
                     s.width = Some(CELL_W - 1.0);
                     s.margin = Edges::vh(0.0, 0.5);
                     s.radius = Radius::all(BUTTON_RADIUS);
-                    s.shadows = vec![
-                        Shadow {
-                            x: 0.0,
-                            y: -8.0,
-                            blur: 0.0,
-                            spread: 0.0,
-                            color: accent().transparentize(0.5),
-                            inset: true,
-                        },
-                        inset(accent(), 1.0),
-                    ];
+                    s.background = Some(fg());
+                    s.color = Some(bg());
+                    s.font_weight = Some(ui::FontWeight::Bold);
                 });
             }
             cells.push(c);
@@ -591,7 +585,7 @@ pub fn powermenu(st: &State) -> Element<Msg> {
             if i == 0 {
                 n.background = Some(theme::hover());
                 n.color = Some(hover_fg());
-                n.shadows = vec![inset(accent(), BORDER_WIDTH)];
+                n.shadows = vec![inset(fg().transparentize(0.6), BORDER_WIDTH)];
             }
             let icon = ui::image(
                 dir.join(format!(
