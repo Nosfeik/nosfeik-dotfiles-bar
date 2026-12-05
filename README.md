@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/Nosfeik/nosfeik-dotfiles-bar/main/b
 | Perfil | Para qué |
 |---|---|
 | `--laptop` | Nativo. picom con GPU (glx), blur y animaciones, atajos de Hyprland, teclas de la ROG. |
-| `--vm` | VirtualBox o VMware. picom con xrender (CPU), atajos de Aylur, ajuste automático de resolución. |
+| `--vm` | VirtualBox o VMware. Sin picom: bajo Xorg de ~318 ms a ~3 ms por apertura/cierre de popup; atajos de Aylur y resolución automática. |
 
 ## Qué trae
 

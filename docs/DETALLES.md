@@ -49,7 +49,7 @@ el binario si cambió y vuelve a enlazar. Todo lo que reemplaza se mueve a
 ### Qué hace `install.sh`
 
 1. **Paquetes**
-   - Kali (`apt`): Xorg mínimo, i3, i3lock, picom, kitty, feh, maim, xclip, xdotool, ImageMagick,
+   - Kali (`apt`): Xorg mínimo, i3, i3lock, kitty (picom solo en laptop), feh, maim, xclip, xdotool, ImageMagick,
      PipeWire con `pipewire-pulse`, NetworkManager, temas de iconos y dependencias de compilación.
      No usa `kali-desktop-i3` porque arrastra LightDM. Instala y bloquea `dunst` (apt 3 mete un
      escritorio entero para cumplir la recomendación de `libnotify4` si nada da un
@@ -72,12 +72,12 @@ el binario si cambió y vuelve a enlazar. Todo lo que reemplaza se mueve a
    | `~/.config/eww` | `eww/` (solo quedan los assets) |
    | `~/.config/i3-local/profile.conf` | `profiles/<perfil>/i3.conf` |
    | `~/.config/i3-local/bin` | `profiles/<perfil>/bin/` |
-   | `~/.config/picom/picom.conf` | `profiles/<perfil>/picom.conf` |
+   | `~/.config/picom/picom.conf` | `profiles/laptop/picom.conf` (solo laptop) |
    | `~/.Xresources` | `profiles/<perfil>/Xresources` |
    | `~/.config/xsettingsd/xsettingsd.conf` | `profiles/laptop/xsettingsd.conf` (solo laptop) |
 
    Si en `~/.config/i3-local/` hay un `laptop.conf` o `vm.conf` de antes de los perfiles, lo respalda
-   (si no, los binds salen duplicados). Si `~/.config/picom` era symlink a la carpeta `picom/` vieja,
+   (si no, los binds salen duplicados). En laptop, si `~/.config/picom` era symlink a la carpeta `picom/` vieja,
    lo cambia por una carpeta normal.
 7. **Wallpapers**: si `~/.config/wallpapers/` está vacía copia los 7 fondos de Aylur; si no existe
    `~/.config/wallpaper` lo crea como symlink a uno. Genera `eww/assets/wallpaper.png` (miniatura de
@@ -290,11 +290,13 @@ Las distribuciones son las configuradas en X. Para tener varias, descomenta en e
 
 ### picom
 
-`profiles/vm/picom.conf` usa `backend = "xrender"`, sin blur, `corner-radius = 11`,
-`use-damage = false` (con VMSVGA sin 3D los repintados parciales no siempre llegan a la pantalla) y
-`vsync = false` (con `use-damage = false` el vsync repintaba en cada refresco: Xorg ~64 % de CPU en
-reposo). No uses `glx-no-stencil`: picom 12+ lo rechaza con un aviso que tapa la pantalla.
-`profiles/laptop/picom.conf` usa `glx`, vsync, damage, blur y animaciones.
+En VirtualBox y VMware uso el perfil `vm` sin picom: las animaciones de los popups con
+xrender sobre SVGA costaban a Xorg ~318 ms por apertura/cierre; sin compositor, ~3 ms.
+No instalo picom ni enlazo su config. Al actualizar retiro solo el symlink que apunta a
+`profiles/vm` de este repo. La barra conserva el render completo y recorta con SHAPE los píxeles translúcidos
+fuera del panel opaco; mantiene sombras inset, de texto y de hijos dentro del panel,
+y detecta con XFixes si arranco o paro un compositor, sin sondeo.
+En laptop mantengo `profiles/laptop/picom.conf`: `glx`, vsync, damage, blur y animaciones.
 
 Slide al cambiar de workspace: i3 no le avisa al compositor que cambió de workspace, solo hace
 unmap de las ventanas del viejo y map de las del nuevo, y picom solo tiene los triggers

@@ -5,7 +5,7 @@
 #
 # Profile (profiles/<name>, see profiles/README.md). Asked interactively when
 # omitted and stdin is a terminal:
-#   --vm            Kali in VirtualBox/VMware: Aylur's binds, xrender picom
+#   --vm            Kali in VirtualBox/VMware: Aylur's binds, no compositor
 #   --laptop        ROG Zephyrus G16 (AMD iGPU + NVIDIA dGPU): Hyprland binds
 # Distro (autodetected from /etc/os-release when omitted):
 #   --kali          apt; builds ly as login manager (works from a Kali without a desktop)
@@ -522,7 +522,7 @@ if [ "$INTERACTIVE" -eq 1 ] && [ "$ASSUME_YES" -eq 0 ]; then
     )
     [ "$DISTRO" = kali ] && items+=("DO_LY|ly|pantalla de login (se compila con Zig)")
     [ "$PROFILE" = laptop ] && items+=("DO_GPU_GUARD|gpu-primary-guard|Xorg en la GPU AMD al arrancar")
-    checklist "¿Qué instalo? La barra, i3, picom y sus configs van siempre." "${items[@]}"
+    checklist "¿Qué instalo? La barra, i3 y sus configs van siempre; picom solo en laptop." "${items[@]}"
 fi
 
 # A real run always has a log; dry-run must not create even state files.
@@ -587,7 +587,7 @@ APT_PACKAGES=(
     # X11 (enough for a Kali installed without a desktop)
     xserver-xorg xserver-xorg-input-all xserver-xorg-video-all xinit xauth x11-xserver-utils x11-xkb-utils xinput dbus-x11
     # desktop
-    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick
+    i3-wm i3lock kitty feh maim xclip xdotool libnotify-bin xdg-utils imagemagick
     adwaita-icon-theme hicolor-icon-theme fonts-dejavu-core brightnessctl
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
     pipewire pipewire-pulse wireplumber pavucontrol
@@ -607,7 +607,7 @@ APT_LY=(libpam0g-dev libxcb-xkb-dev)
 # omit gvfs-backends (network/cloud mounts) and the GNOME portal/desktop stack.
 APT_NAUTILUS=(nautilus gvfs gvfs-fuse udisks2 shared-mime-info
     libgdk-pixbuf2.0-bin ffmpegthumbnailer)
-APT_LAPTOP=(xss-lock policykit-1-gnome)
+APT_LAPTOP=(picom xss-lock policykit-1-gnome)
 # theme-mono (both profiles): xsettingsd hands GTK its theme, icons and DPI;
 # libadwaita follows color-scheme only through the settings portal
 # (xdg-desktop-portal-gtk reads it from GSettings, dconf backend).
@@ -741,7 +741,7 @@ PACMAN_PACKAGES=(
     xorg-server xorg-xinit xorg-xauth xorg-xrdb xorg-xrandr xorg-xsetroot xorg-xinput
     xorg-xset xorg-xrefresh xorg-setxkbmap xorg-xkbcomp dbus
     # desktop
-    i3-wm i3lock picom kitty feh maim xclip xdotool libnotify xdg-utils imagemagick nautilus
+    i3-wm i3lock kitty feh maim xclip xdotool libnotify xdg-utils imagemagick nautilus
     xcolor polkit-gnome adwaita-icon-theme hicolor-icon-theme ttf-dejavu brightnessctl
     # audio (PipeWire with the PulseAudio API that aylur-shell uses) and network
     pipewire wireplumber pipewire-pulse pavucontrol playerctl
@@ -752,7 +752,7 @@ PACMAN_PACKAGES=(
     git curl unzip xz ca-certificates fontconfig python base-devel pkgconf libxkbcommon libpulse
 )
 PACMAN_FONTS=(ttf-ubuntu-nerd ttf-mononoki-nerd ttf-jetbrains-mono-nerd ttf-hack-nerd)
-PACMAN_LAPTOP=(xss-lock asusctl)
+PACMAN_LAPTOP=(picom xss-lock asusctl)
 # theme-mono (both profiles), see APT_THEME.
 PACMAN_THEME=(xsettingsd glib2 dconf gsettings-desktop-schemas
     xdg-desktop-portal xdg-desktop-portal-gtk)
@@ -1128,9 +1128,17 @@ $line"
         fi
     done
 
-    # Older installs linked ~/.config/picom to the repo's picom/ (now removed).
-    real_dir "$CONFIG_DIR/picom"
-    link "$PROFILE_DIR/picom.conf" "$CONFIG_DIR/picom/picom.conf"
+    if [ "$PROFILE" = laptop ]; then
+        # Older installs linked ~/.config/picom to the repo's picom/ (now removed).
+        real_dir "$CONFIG_DIR/picom"
+        link "$PROFILE_DIR/picom.conf" "$CONFIG_DIR/picom/picom.conf"
+    elif [ -L "$CONFIG_DIR/picom/picom.conf" ]; then
+        local picom_target
+        picom_target=$(readlink -m -- "$CONFIG_DIR/picom/picom.conf")
+        case "$picom_target" in
+            "$REPO"/profiles/vm/*) run rm -- "$CONFIG_DIR/picom/picom.conf" ;;
+        esac
+    fi
     link "$PROFILE_DIR/Xresources" "$HOME/.Xresources"
 }
 

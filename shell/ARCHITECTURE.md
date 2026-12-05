@@ -70,7 +70,12 @@ Reglas de rendimiento:
 | `notifications_popup`, `osd`, `lock_osd` | override-redirect, sin input en la zona transparente | |
 | `powermenu`, `app_launcher`, `clipboard`, `wallpapers`, `rog` | managed, `_NET_WM_WINDOW_TYPE_DIALOG`, recortado al panel, con foco de teclado | i3/config ya los flota sin borde; `wallpapers` se pega a la barra y se cierra con click fuera |
 
-Transparencia: visual ARGB32 de 32 bits + colormap propio; picom compone.
+Transparencia: mantengo ARGB32 y colormap propio. Detecto el compositor por `_NET_WM_CM_S<screen>`
+y sigo cambios con XFixes, sin sondeo. Sin compositor recorto cada panel con SHAPE
+(alfa 255, sin márgenes translúcidos); el raster es idéntico con y sin compositor,
+incluidas sombras inset, de texto y de hijos sobre el panel opaco. Las esquinas
+antialias requieren mezcla y quedan fuera de SHAPE.
+En VM quito picom: Xorg pasa de ~318 ms a ~3 ms por apertura/cierre de popup.
 
 ## Motor (`src/ui/`)
 
