@@ -39,10 +39,10 @@ for TEST_IM in ibus-daemon fcitx5 uim-xim; do
     [[ $("$runner" probe) == "ibus|unset|$tmp/config/i3-local/bin/kitty"$'\n<>' ]]
 done
 export TEST_IM=absent
-for TEST_VIRT in vmware none; do
-    export TEST_VIRT
-    [[ $("$runner" probe) == "ibus|unset|$tmp/mock/kitty"$'\n<>' ]]
-done
+export TEST_VIRT=vmware
+[[ $("$runner" probe) == "simple|unset|$tmp/mock/kitty"$'\n<>' ]]
+export TEST_VIRT=none
+[[ $("$runner" probe) == "ibus|unset|$tmp/mock/kitty"$'\n<>' ]]
 export TEST_VIRT=oracle
 unset GTK_IM_MODULE
 [[ $("$runner" probe) == "simple|unset|$tmp/config/i3-local/bin/kitty"$'\n<>' ]]
