@@ -32,14 +32,16 @@ en `~/.local/state/nosfeik-dotfiles-bar-backup-<fecha>/`); ver el README princip
 En la VM, `vbox-autofit` antes vivía en `~/.local/bin`; ahora el perfil lo llama desde
 `~/.config/i3-local/bin`.
 
-## GTK4 y kitty en VirtualBox
+## GTK4 y kitty en las VMs
 
 `session-exec` aplica `vm/bin/session-env` a los lanzamientos de la barra, terminal
 y accesos directos del perfil. Se ejecuta **después** del inicio de IM del display
 manager: no exportamos `GTK_IM_MODULE` en `.xprofile`, porque eso puede impedir
-que `im-config` configure/inicie el IM. En VMware y laptop no cambia el entorno.
-En VirtualBox (`systemd-detect-virt = oracle`), sin un daemon IM del usuario
-(IBus, Fcitx, UIM, SCIM, Nimf, HIME o gcin), selecciona `GTK_IM_MODULE=simple`.
+que `im-config` configure/inicie el IM. En la laptop no cambia el entorno.
+En cualquier VM (VirtualBox y VMware), sin un daemon IM del usuario
+(IBus, Fcitx, UIM, SCIM, Nimf, HIME o gcin), selecciona `GTK_IM_MODULE=simple`:
+en VirtualBox Nautilus y pavucontrol no llegaban a abrir y en VMware truenan con
+segfault (Kali trae `ibus-gtk4` sin `ibus-daemon` y apt actualiza GTK y glib).
 Si el daemon está activo, conserva la selección y los módulos del usuario.
 No modifica `~/.xinputrc`, `/etc/environment`, Qt ni `XMODIFIERS`.
 
