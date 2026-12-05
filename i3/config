@@ -58,7 +58,7 @@ for_window [title="(?i)color picker"] floating enable
 for_window [class="(?i)^(elecwhat)$" window_type="normal"] floating enable, resize set 78 ppt 80 ppt, move position center
 for_window [class="(?i)^(org\.telegram\.desktop|telegram-desktop|TelegramDesktop)$" window_type="normal"] floating enable, resize set 78 ppt 80 ppt, move position center
 for_window [class="(?i)^(discord|discord-canary|discord-ptb|cz\.viceverse\.serein|serein)$" window_type="normal"] floating enable, resize set 78 ppt 80 ppt, move position center
-for_window [class="(?i)^(org\.gnome\.Nautilus|nautilus|thunar|org\.kde\.dolphin|dolphin)$" window_type="normal"] floating enable, resize set 70 ppt 72 ppt, move position center
+for_window [class="(?i)^(org\.gnome\.Nautilus|nautilus|thunar|org\.kde\.dolphin|dolphin|pcmanfm|pcmanfm-qt|nemo|caja|nemo-desktop)$" window_type="normal"] floating enable, resize set 70 ppt 72 ppt, move position center
 for_window [class="(?i)^(rog-control-center|RogControlCenter|org\.opengamingcollective\.rog-control-center)$" window_type="normal"] floating enable, resize set 74 ppt 78 ppt, move position center
 for_window [class="(?i)^(org\.gnome\.Settings|gnome-control-center|systemsettings|org\.kde\.systemsettings)$" window_type="normal"] floating enable, resize set 74 ppt 78 ppt, move position center
 for_window [class="(?i)^(pavucontrol|org\.pulseaudio\.pavucontrol|pwvucontrol|com\.saivert\.pwvucontrol)$" window_type="normal"] floating enable, resize set 54 ppt 62 ppt, move position center
