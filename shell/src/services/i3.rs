@@ -210,6 +210,31 @@ fn walk(node: &Value, info: &mut TreeInfo) {
     }
 }
 
+/// Window classes of VM consoles. While one is focused, i3 is put in the
+/// "passthrough" mode (i3/config) so Super+key reaches the guest instead of
+/// running the host's bindings; leaving it returns to "default".
+fn is_vm_console(class: &str) -> bool {
+    let c = class.to_ascii_lowercase();
+    c == "vmware"
+        || c == "virtualbox machine"
+        || c == "virt-manager"
+        || c == "virt-viewer"
+        || c == "remote-viewer"
+        || c.starts_with("qemu")
+}
+
+fn sync_passthrough(tree: &Value, mode: &str) {
+    let vm = find_focused(tree)
+        .and_then(|n| n["window_properties"]["class"].as_str())
+        .is_some_and(is_vm_console);
+    let mode = if mode.is_empty() { "default" } else { mode };
+    if vm && mode == "default" {
+        let _ = run_command("mode passthrough");
+    } else if !vm && mode == "passthrough" {
+        let _ = run_command("mode default");
+    }
+}
+
 fn refresh() {
     let Ok(tree) = request(GET_TREE, "") else {
         return;
@@ -220,6 +245,7 @@ fn refresh() {
     let mut info = TreeInfo::default();
     walk(&tree, &mut info);
     let mode = MODE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    sync_passthrough(&tree, &mode);
     let workspaces: Vec<Value> = (1..=WORKSPACES)
         .map(|id| json!({"id": id, "windows": info.windows[(id - 1) as usize]}))
         .collect();
@@ -311,6 +337,15 @@ mod tests {
         let mut i = TreeInfo::default();
         walk(t, &mut i);
         i
+    }
+
+    #[test]
+    fn vm_console_classes() {
+        assert!(is_vm_console("Vmware"));
+        assert!(is_vm_console("VirtualBox Machine"));
+        assert!(is_vm_console("qemu-system-x86_64"));
+        assert!(!is_vm_console("kitty"));
+        assert!(!is_vm_console("VirtualBox Manager"));
     }
 
     #[test]

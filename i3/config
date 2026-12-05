@@ -75,6 +75,15 @@ exec_always --no-startup-id aylur-shell bar default $bar_position
 floating_modifier $mod
 tiling_drag modifier titlebar
 
+# VM con el foco (VMware, VirtualBox, virt-manager, QEMU): aylur-shell pone
+# este modo para que Super+tecla llegue a la VM y no corra los atajos de aquí.
+# Al quitarle el foco (clic en otra ventana o en la barra) vuelve a "default".
+# Ctrl+Alt+←/→ cambia de workspace sin soltar la VM.
+mode "passthrough" {
+    bindsym Control+Mod1+Left workspace prev_on_output
+    bindsym Control+Mod1+Right workspace next_on_output
+}
+
 # Print: region / whole screen, watermarked, saved to ~/Pictures/Screenshots and copied
 bindsym Print exec --no-startup-id ~/.config/i3/scripts/take_edit_copy.sh region
 bindsym Shift+Print exec --no-startup-id ~/.config/i3/scripts/take_edit_copy.sh full
