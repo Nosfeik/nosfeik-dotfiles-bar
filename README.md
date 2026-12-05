@@ -16,6 +16,11 @@ cd ~/nosfeik-dotfiles-bar
 ./install.sh --laptop --arch    # o: ./install.sh --vm --kali
 ```
 
+Sin flags te pregunta dónde lo instalas (VM o laptop) y te deja elegir con casillas qué componentes
+instalar: fuentes, temas, terminal, Nautilus, ly. Después cada paso sale con su ✓ y su tiempo; lo que
+imprime cada paso va a `~/.local/state/nosfeik-dotfiles-bar/install.log`. Con `--plain` sale todo
+línea por línea, como antes.
+
 Córrelo como tu usuario normal, pide `sudo` cuando lo necesita. Al terminar, cierra sesión y entra
 a la sesión **i3**. Para actualizar: `git pull` y otra vez `./install.sh`.
 
