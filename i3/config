@@ -106,13 +106,23 @@ exec_always --no-startup-id ~/.config/i3-local/session-exec aylur-shell bar defa
 floating_modifier $mod
 tiling_drag modifier titlebar
 
-# VM con el foco (VMware, VirtualBox, virt-manager, QEMU): aylur-shell pone
-# este modo para que Super+tecla llegue a la VM y no corra los atajos de aquí.
-# Al quitarle el foco (clic en otra ventana o en la barra) vuelve a "default".
-# Ctrl+Alt+←/→ cambia de workspace sin soltar la VM.
+# VirtualBox, virt-manager y QEMU: Super va al guest con foco y mouse dentro.
+# Al sacar el mouse vuelven los atajos del host. VMware se encarga solo.
+# Sin grab: Ctrl+Alt+←/→ o 1..0 cambia de workspace; Ctrl+Alt+f pone/quita fullscreen.
 mode "passthrough" {
     bindsym Control+Mod1+Left workspace prev_on_output
     bindsym Control+Mod1+Right workspace next_on_output
+    bindsym Control+Mod1+1 workspace number 1
+    bindsym Control+Mod1+2 workspace number 2
+    bindsym Control+Mod1+3 workspace number 3
+    bindsym Control+Mod1+4 workspace number 4
+    bindsym Control+Mod1+5 workspace number 5
+    bindsym Control+Mod1+6 workspace number 6
+    bindsym Control+Mod1+7 workspace number 7
+    bindsym Control+Mod1+8 workspace number 8
+    bindsym Control+Mod1+9 workspace number 9
+    bindsym Control+Mod1+0 workspace number 10
+    bindsym Control+Mod1+f fullscreen toggle
 }
 
 # Print: region / whole screen, watermarked, saved to ~/Pictures/Screenshots and copied

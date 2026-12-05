@@ -108,6 +108,31 @@ El binario pesa 8 MB. El detalle del benchmark está en
 
 En el perfil laptop los demás atajos son los de Hyprland; en el de VM, los de Aylur.
 
+## VMs en i3
+
+En **VMware** uso su Full Screen (`Ctrl+Alt+Enter`): llena la pantalla sin menú ni sidebar.
+El fullscreen de i3 deja todo eso encima. Con Tools, Super va al guest con el mouse dentro de
+la consola y al host al salir; `Ctrl+Alt` suelta el teclado sin mover el mouse.
+
+En **VirtualBox** uso escalado (`Host+C`, Host normalmente es Ctrl derecho), o fullscreen de i3
+(`Super+F`; en passthrough, `Ctrl+Alt+F`) con la mini-toolbar apagada:
+
+```sh
+VBoxManage setextradata global GUI/ShowMiniToolBar false
+```
+
+`Host+F` con la mini-toolbar puede dejar todo negro: i3 pone esa ventana en fullscreen y oculta
+la de la máquina (prueba 6c). Sin mini-toolbar, `Host+F` quita menú/status y el fullscreen de i3
+termina de llenar la pantalla. Opcional, para que VBox no agarre el teclado apenas recibe foco:
+
+```sh
+VBoxManage setextradata global GUI/Input/AutoCapture false
+```
+
+Con passthrough, `Ctrl+Alt+1..9,0` cambia al workspace 1..10 y `Ctrl+Alt+←/→` al anterior/siguiente.
+Si VBox tiene el teclado agarrado, primero lo suelto con Host. Estos ajustes los hago yo;
+el instalador no cambia las preferencias de VirtualBox.
+
 ## Estructura
 
 | Ruta | Qué hay |
