@@ -1,6 +1,7 @@
 /* GTK4 without libadwaita (e.g. pavucontrol). Keep GTK's widget styling,
-   with the same palette as our GTK3 theme. Selected through xsettingsd. */
-@import url("resource:///org/gtk/libgtk/theme/Default/gtk-dark.css");
+   with the same palette as our GTK3 theme. Selected through xsettingsd. Import the concrete palette: gtk-dark.css
+   can select light rules via media queries on newer GTK, even in this theme. */
+@import url("resource:///org/gtk/libgtk/theme/Default/Default-dark.css");
 @define-color accent_color #d4d4d4;
 @define-color accent_fg_color #171717;
 @define-color accent_bg_color #d4d4d4;

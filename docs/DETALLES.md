@@ -219,8 +219,12 @@ Hyprland conserva sus colores.
   solo ve por el portal (`xdg-desktop-portal-gtk`); las apps abiertas cambian en vivo. GTK3: el
   tema por xsettingsd, `nosfeik-dark` (adw-gtk3-dark) o `nosfeik-light` (adw-gtk3 sin variante
   oscura, porque `settings.ini` pide prefer-dark), cada uno con los colores de su modo; también
-  cambian en vivo. `gtk-3.0/gtk.css` queda vacío: GTK3 lo lee una sola vez al abrir la app y sus
-  colores taparían los del tema nuevo. xsettingsd lee `~/.local/state/theme-mono/xsettingsd.conf`,
+  cambian en vivo. GTK4 sin libadwaita (pavucontrol) usa el tema nosfeik del mismo
+  modo, con la paleta concreta `Default-dark.css`/`Default-light.css`: el recurso
+  `gtk-dark.css` de GTK reciente puede elegir reglas claras mediante media queries.
+  Ambos temas traen `gtk-dark.css` como enlace a `gtk.css` para respetar el modo
+  elegido incluso si `settings.ini` pide variante oscura. `gtk-3.0/gtk.css` queda vacío:
+  GTK3 lo lee una sola vez al abrir la app y sus colores taparían los del tema nuevo. xsettingsd lee `~/.local/state/theme-mono/xsettingsd.conf`,
   que sale de la plantilla del perfil (`profiles/<perfil>/xsettingsd.conf`, enlazada en
   `~/.config/xsettingsd/`) cambiando solo `Net/ThemeName`. La de la laptop trae DPI 154, Bibata y
   fuentes; la de la VM, DPI 96 y cursor 24. `theme-mono restore` (startup de Hyprland, solo

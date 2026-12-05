@@ -21,8 +21,9 @@
 | `profiles/<perfil>/xsettingsd.conf` | `~/.config/xsettingsd/xsettingsd.conf` | plantilla de `theme-mono` (DPI, cursor, fuentes del perfil) |
 | `profiles/common/bin/theme-mono` | `~/.config/i3-local/theme-mono` | colores de la barra en los dos perfiles; las llamadas directas se envían a la barra si está activa |
 | `profiles/common/bin/on-theme` | `~/.config/aylur-shell/on-theme` | hook que ejecuta `theme-mono` con `NOSFEIK_THEME_HOOK=1`, sin volver a enviar el cambio a la barra |
+| `~/.xinitrc` (generado) | inicio con `startx` | carga `~/.xprofile`, `~/.Xresources` y los hooks de xinit antes de i3; los gestores de login leen `.xprofile` por su cuenta |
 | `profiles/common/{kitty,shell}` | `~/.config/i3-local/{kitty,shell}` | kitty (`.xprofile`) y zsh (`.zshrc`) |
-| `profiles/common/themes/*` | `~/.local/share/themes/` | `nosfeik-dark` y `nosfeik-light` (GTK3) |
+| `profiles/common/themes/*` | `~/.local/share/themes/` | `nosfeik-dark` y `nosfeik-light` (GTK3 y GTK4 sin libadwaita) |
 | `profiles/common/icons/nosfeik-grey/index.theme` | `~/.local/share/icons/nosfeik-grey/` | carpeta real; `places/` enlazado a kora-pgrey |
 
 `install.sh --vm` o `install.sh --laptop` hace todos estos enlaces (y respalda lo que reemplaza
